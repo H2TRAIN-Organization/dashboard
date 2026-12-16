@@ -17,6 +17,7 @@ import {
   ComposedChart,
   Legend,
   Line,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -36,7 +37,7 @@ import {
 } from '@/components/analytics/chart-theme'
 import Pagination from '@/components/intervals/Pagination'
 import type { PaginationLabels } from '@/components/intervals/Pagination'
-import type { IntervalsLabels, IntervalsWellnessDay } from '@/lib/intervals/types'
+import type { IntervalsActivity, IntervalsLabels, IntervalsWellnessDay } from '@/lib/intervals/types'
 import { convertWeight, METRIC_UNITS } from '@/lib/intervals/units'
 import type { IntervalsUnits } from '@/lib/intervals/units'
 
@@ -47,6 +48,29 @@ const DEFAULT_CHART_RANGE: ChartRange = 90
 const WEEKLY_SUMMARY_WEEKS = 8
 const DAY_MS = 86_400_000
 const MISSING = '—'
+/** Actividades listadas por día en el tooltip de la PMC (resto: «+N más»). */
+const TOOLTIP_MAX_ACTIVITIES = 5
+
+type TsbZoneKey = 'transition' | 'fresh' | 'optimal' | 'highLoad' | 'highRisk'
+
+/**
+ * Bandas de forma sobre el eje TSB (cortes contiguos): Transición ≥ 20;
+ * Fresco de 5 a < 20; Zona óptima de −10 a < 5; Carga alta de −30 a < −10;
+ * Alto riesgo < −30. `y1`/`y2` ausentes = hasta el borde superior/inferior
+ * del dominio. El índice resuelve el color con `seriesColor` (chart-theme).
+ */
+const TSB_ZONE_BANDS: Array<{
+  key: TsbZoneKey
+  colorIndex: number
+  y1?: number
+  y2?: number
+}> = [
+  { key: 'transition', colorIndex: 0, y1: 20 },
+  { key: 'fresh', colorIndex: 1, y1: 5, y2: 20 },
+  { key: 'optimal', colorIndex: 7, y1: -10, y2: 5 },
+  { key: 'highLoad', colorIndex: 2, y1: -30, y2: -10 },
+  { key: 'highRisk', colorIndex: 3, y2: -30 },
+]
 
 /**
  * Etiquetas propias de esta vista. El contrato de etiquetas no fija claves
@@ -93,10 +117,30 @@ export interface IntervalsWellnessLabels {
   chartRange90?: string
   weeklySummary?: string
   daysWithDataSuffix?: string
+  /** Leyenda (aria) de las bandas de forma del TSB en la PMC. */
+  formZones?: string
+  tsbZoneTransition?: string
+  tsbZoneFresh?: string
+  tsbZoneOptimal?: string
+  tsbZoneHighLoad?: string
+  tsbZoneHighRisk?: string
+  /** Encabezado de actividades del día en el tooltip de la PMC. */
+  tooltipActivities?: string
+  /** Plantilla «+N más» del tooltip; `{count}` = actividades ocultas. */
+  tooltipMoreActivities?: string
+  /** Etiqueta de carga (`icu_training_load`) en el tooltip. */
+  activityLoad?: string
+  untitledActivity?: string
 }
 
 export interface IntervalsWellnessProps {
   days: IntervalsWellnessDay[]
+  /**
+   * Actividades para el tooltip de la PMC (join por día de
+   * `start_date_local`, fallback `start_date`). Sin prop (`undefined`)
+   * el tooltip se comporta como hasta hoy (tooltip por defecto).
+   */
+  activities?: IntervalsActivity[]
   labels?: Partial<IntervalsLabels> & IntervalsWellnessLabels
   /**
    * Unidades de visualización (T32). Por defecto `METRIC_UNITS`: la API
@@ -106,6 +150,8 @@ export interface IntervalsWellnessProps {
 }
 
 interface PmcPoint {
+  /** Id del día (`YYYY-MM-DD`); join del tooltip con actividades. */
+  id: string
   date: string
   atl: number | null
   ctl: number | null
@@ -140,13 +186,41 @@ function formatAuto(value: number | null | undefined, locale: string): string {
   return formatNumber(value, Number.isInteger(value) ? 0 : 1, locale)
 }
 
-/** Segundos de sueño a `h:mm` (p. ej. 27000 → "7:30"). */
-function formatSleepSecs(secs: number | null | undefined): string {
+/** Segundos a `h:mm` (p. ej. 27000 → "7:30"). */
+function formatDurationSecs(secs: number | null | undefined): string {
   if (secs === null || secs === undefined || !Number.isFinite(secs) || secs < 0) return MISSING
   const totalMinutes = Math.round(secs / 60)
   const hours = Math.floor(totalMinutes / 60)
   const minutes = totalMinutes % 60
   return `${hours}:${String(minutes).padStart(2, '0')}`
+}
+
+/** Segundos de sueño a `h:mm` (p. ej. 27000 → "7:30"). */
+function formatSleepSecs(secs: number | null | undefined): string {
+  return formatDurationSecs(secs)
+}
+
+/** Parte `YYYY-MM-DD` de un inicio ISO, o `null` si no empieza así. */
+function dayIdFromStart(start: string | null | undefined): string | null {
+  if (start === null || start === undefined) return null
+  const match = /^(\d{4}-\d{2}-\d{2})/.exec(start)
+  return match === null ? null : match[1]
+}
+
+/** Día (`YYYY-MM-DD`) de una actividad: `start_date_local`, fallback `start_date`. */
+function activityDayId(activity: IntervalsActivity): string | null {
+  return dayIdFromStart(activity.start_date_local) ?? dayIdFromStart(activity.start_date)
+}
+
+/** Duración en segundos de una actividad (`moving_time`, fallback `elapsed_time`). */
+function activityDurationSecs(activity: IntervalsActivity): number | null {
+  if (activity.moving_time != null && Number.isFinite(activity.moving_time) && activity.moving_time >= 0) {
+    return activity.moving_time
+  }
+  if (activity.elapsed_time != null && Number.isFinite(activity.elapsed_time) && activity.elapsed_time >= 0) {
+    return activity.elapsed_time
+  }
+  return null
 }
 
 function formatSleepCell(day: IntervalsWellnessDay, locale: string): string {
@@ -201,14 +275,115 @@ function hrvOf(day: IntervalsWellnessDay): number | null {
   return day.hrv ?? day.hrvSDNN ?? null
 }
 
+interface PmcTooltipPayloadEntry {
+  /** Punto original de la PMC (con `id`, `atl`, `ctl` y `tsb`). */
+  payload?: PmcPoint
+}
+
+interface PmcTooltipLabels {
+  atl: string
+  ctl: string
+  tsb: string
+  activities: string
+  moreActivities: string
+  load: string
+  untitled: string
+}
+
+interface PmcTooltipProps {
+  /** Recharts inyecta estas props al clonar el elemento `content`. */
+  active?: boolean
+  payload?: readonly PmcTooltipPayloadEntry[]
+  locale: string
+  labels: PmcTooltipLabels
+  activitiesByDay?: ReadonlyMap<string, readonly IntervalsActivity[]>
+}
+
+/**
+ * Tooltip propio de la PMC: fecha localizada, ATL/CTL/TSB del día y
+ * (si hay) hasta `TOOLTIP_MAX_ACTIVITIES` actividades de ese día con
+ * nombre, duración `h:mm` y carga; el resto se resume con «+N más».
+ */
+function PmcTooltip({ active, payload, locale, labels, activitiesByDay }: PmcTooltipProps) {
+  if (active !== true || payload === undefined) return null
+  const point = payload.find((entry) => entry.payload !== undefined)?.payload
+  if (point === undefined) return null
+
+  const rows = [
+    { label: labels.atl, value: point.atl, color: seriesColor(0) },
+    { label: labels.ctl, value: point.ctl, color: seriesColor(1) },
+    { label: labels.tsb, value: point.tsb, color: seriesColor(2) },
+  ]
+  const dayActivities = activitiesByDay?.get(point.id) ?? []
+  const visibleActivities = dayActivities.slice(0, TOOLTIP_MAX_ACTIVITIES)
+  const extraCount = dayActivities.length - visibleActivities.length
+
+  return (
+    <div style={CHART_TOOLTIP_CONTENT_STYLE} className="max-w-[260px] px-3 py-2 text-xs">
+      <p className="mb-1 font-semibold" style={CHART_TOOLTIP_LABEL_STYLE}>
+        {formatDate(point.id, 'long', locale)}
+      </p>
+      {rows.map((row) => (
+        <p
+          key={row.label}
+          style={CHART_TOOLTIP_ITEM_STYLE}
+          className="flex items-center gap-2"
+        >
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: row.color }}
+            aria-hidden="true"
+          />
+          <span>{row.label}</span>
+          <span className="ml-auto pl-3 font-semibold tabular-nums">
+            {formatAuto(row.value, locale)}
+          </span>
+        </p>
+      ))}
+      {visibleActivities.length > 0 && (
+        <div className="mt-2 border-t border-slate-200 pt-2">
+          <p className="mb-1 font-semibold" style={CHART_TOOLTIP_ITEM_STYLE}>
+            {labels.activities}
+          </p>
+          <ul className="space-y-1.5">
+            {visibleActivities.map((activity, index) => {
+              const name = activity.name?.trim() ? activity.name : labels.untitled
+              const details: string[] = []
+              const duration = formatDurationSecs(activityDurationSecs(activity))
+              if (duration !== MISSING) details.push(duration)
+              const load = formatAuto(activity.icu_training_load, locale)
+              if (load !== MISSING) details.push(`${labels.load}: ${load}`)
+              return (
+                <li key={`${activity.id}-${index}`} className="leading-snug">
+                  <p className="font-medium break-words text-slate-800">{name}</p>
+                  {details.length > 0 && (
+                    <p className="text-slate-500 tabular-nums">{details.join(' · ')}</p>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+          {extraCount > 0 && (
+            <p className="mt-1.5 text-slate-500">
+              {labels.moreActivities.replace('{count}', String(extraCount))}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * Bloque "Tu día" (wellness): KPIs del último día disponible, PMC
  * (CTL/ATL en el eje izquierdo y TSB = CTL − ATL como área en el eje
- * derecho) con rango 30/90 días (90 por defecto), tira semanal de las
- * últimas 8 semanas ISO y tabla diaria paginada (15 días por página,
- * más recientes primero). Los valores ausentes se muestran como "—".
+ * derecho) con rango 30/90 días (90 por defecto), bandas de forma del
+ * TSB y tooltip con las actividades del día si se pasa `activities`,
+ * tira semanal de las últimas 8 semanas ISO y tabla diaria paginada
+ * (15 días por página, más recientes primero). Los valores ausentes
+ * se muestran como "—".
  */
-export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }: IntervalsWellnessProps) {
+export default function IntervalsWellness({ days, activities, labels, units = METRIC_UNITS }: IntervalsWellnessProps) {
   // Página en base 0, como espera `Pagination` (0 = primera página).
   const [page, setPage] = useState(0)
   const [chartRange, setChartRange] = useState<ChartRange>(DEFAULT_CHART_RANGE)
@@ -247,6 +422,24 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
     chartRange90: labels?.chartRange90 ?? '90 días',
     weeklySummary: labels?.weeklySummary ?? 'Resumen semanal',
     daysWithDataSuffix: labels?.daysWithDataSuffix ?? 'días con datos',
+    formZones: labels?.formZones ?? 'Zonas de forma',
+    tsbZoneTransition: labels?.tsbZoneTransition ?? 'Transición',
+    tsbZoneFresh: labels?.tsbZoneFresh ?? 'Fresco',
+    tsbZoneOptimal: labels?.tsbZoneOptimal ?? 'Zona óptima',
+    tsbZoneHighLoad: labels?.tsbZoneHighLoad ?? 'Carga alta',
+    tsbZoneHighRisk: labels?.tsbZoneHighRisk ?? 'Alto riesgo',
+    tooltipActivities: labels?.tooltipActivities ?? 'Actividades',
+    tooltipMoreActivities: labels?.tooltipMoreActivities ?? '+{count} más',
+    activityLoad: labels?.activityLoad ?? 'Carga',
+    untitledActivity: labels?.untitledActivity ?? 'Sin título',
+  }
+
+  const tsbZoneLabels: Record<TsbZoneKey, string> = {
+    transition: t.tsbZoneTransition,
+    fresh: t.tsbZoneFresh,
+    optimal: t.tsbZoneOptimal,
+    highLoad: t.tsbZoneHighLoad,
+    highRisk: t.tsbZoneHighRisk,
   }
 
   // Solo se reenvían las etiquetas definidas: un `undefined` explícito
@@ -276,11 +469,26 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
         atl !== null && ctl !== null && Number.isFinite(atl) && Number.isFinite(ctl)
           ? Math.round((ctl - atl) * 10) / 10
           : null
-      return { date: formatDate(day.id, 'short', locale), atl, ctl, tsb }
+      return { id: day.id, date: formatDate(day.id, 'short', locale), atl, ctl, tsb }
     })
   const hasChartData = chartData.some(
     (point) => point.atl !== null || point.ctl !== null || point.tsb !== null,
   )
+
+  // Índice día → actividades para el tooltip; solo si se pasa la prop
+  // (sin prop se conserva el tooltip por defecto de Recharts).
+  const activitiesByDay = (() => {
+    if (activities === undefined) return undefined
+    const byDay = new Map<string, IntervalsActivity[]>()
+    for (const activity of activities) {
+      const dayId = activityDayId(activity)
+      if (dayId === null) continue
+      const list = byDay.get(dayId)
+      if (list === undefined) byDay.set(dayId, [activity])
+      else list.push(activity)
+    }
+    return byDay
+  })()
 
   // Tira semanal: últimas 8 semanas ISO (lunes–domingo) con datos, en
   // orden cronológico. CTL/ATL son el último valor disponible de la
@@ -487,7 +695,22 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
         iconGradient="from-blue-500 to-indigo-600"
         title={t.pmcTitle.replace('{days}', String(chartRange))}
       >
-        <div className="mb-3 flex justify-end">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <ul aria-label={t.formZones} className="flex flex-wrap items-center gap-1.5">
+            {TSB_ZONE_BANDS.map((zone) => (
+              <li
+                key={zone.key}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white/70 px-2 py-0.5 text-[11px] font-medium text-slate-600"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2.5 w-2.5 rounded-[4px] border border-slate-300/60"
+                  style={{ backgroundColor: `${seriesColor(zone.colorIndex)}2E` }}
+                />
+                {tsbZoneLabels[zone.key]}
+              </li>
+            ))}
+          </ul>
           <div
             role="group"
             aria-label={t.chartRange}
@@ -524,12 +747,48 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
                 tickLine={false}
                 width={36}
               />
-              <Tooltip
-                contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
-                itemStyle={CHART_TOOLTIP_ITEM_STYLE}
-                labelStyle={CHART_TOOLTIP_LABEL_STYLE}
-              />
+              {activitiesByDay !== undefined ? (
+                <Tooltip
+                  content={
+                    <PmcTooltip
+                      locale={locale}
+                      labels={{
+                        atl: t.atl,
+                        ctl: t.ctl,
+                        tsb: t.tsb,
+                        activities: t.tooltipActivities,
+                        moreActivities: t.tooltipMoreActivities,
+                        load: t.activityLoad,
+                        untitled: t.untitledActivity,
+                      }}
+                      activitiesByDay={activitiesByDay}
+                    />
+                  }
+                />
+              ) : (
+                <Tooltip
+                  contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
+                  itemStyle={CHART_TOOLTIP_ITEM_STYLE}
+                  labelStyle={CHART_TOOLTIP_LABEL_STYLE}
+                />
+              )}
               <Legend wrapperStyle={{ paddingTop: '12px', fontSize: '13px' }} />
+              {/* Bandas de forma: sin x1/x2 la banda cubre todo el ancho;
+                  ifOverflow="hidden" recorta a la zona de dibujo en vez de
+                  descartar la banda si un corte queda fuera del dominio. */}
+              {TSB_ZONE_BANDS.map((zone) => (
+                <ReferenceArea
+                  key={zone.key}
+                  yAxisId="tsb"
+                  y1={zone.y1}
+                  y2={zone.y2}
+                  fill={seriesColor(zone.colorIndex)}
+                  fillOpacity={0.08}
+                  stroke="none"
+                  ifOverflow="hidden"
+                  zIndex={0}
+                />
+              ))}
               <ReferenceLine
                 yAxisId="tsb"
                 y={0}
