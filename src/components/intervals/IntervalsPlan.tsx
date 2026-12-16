@@ -40,6 +40,16 @@ export interface IntervalsPlanLabels {
   restingHRUnit?: string
   readiness?: string
   sleep?: string
+  upcoming?: string
+  recent?: string
+  tsbChip?: string
+  tsbTransition?: string
+  tsbFresh?: string
+  tsbOptimal?: string
+  tsbHighLoad?: string
+  tsbHighRisk?: string
+  plannedLoad?: string
+  doneLoad?: string
 }
 
 export interface IntervalsPlanProps {
@@ -62,6 +72,8 @@ const DEFAULT_DAYS_PER_PAGE = 7
 const DAYS_PER_PAGE_OPTIONS: number[] = [7, 14, 28]
 const UNDATED_DAY_KEY = '__no_date__'
 const LONG_DESCRIPTION_LENGTH = 160
+
+type PlanTab = 'upcoming' | 'recent'
 
 interface DayGroup {
   key: string
@@ -122,6 +134,12 @@ function pad2(value: number): string {
   return String(value).padStart(2, '0')
 }
 
+/** Fecha local actual como `YYYY-MM-DD` (comparable por strings con dayKey). */
+function todayLocalKey(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`
+}
+
 /** Segundos a `h:mm:ss` si hay horas; si no, `m:ss` (compacto, como zonas). */
 function formatCompactDuration(totalSeconds: number): string {
   const seconds = Math.max(0, Math.floor(totalSeconds))
@@ -169,6 +187,10 @@ interface WorkoutDocSummary {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function finiteNumberValue(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
 function positiveFiniteNumber(value: unknown): number | null {
@@ -352,6 +374,115 @@ function buildDayGroups(
   return groups
 }
 
+/**
+ * Separa por `today` (clave local YYYY-MM-DD): `>= today` a próximos y
+ * `< today` a recientes. Sin fecha válida no hay pasado que mostrar, así que
+ * queda en próximos (donde ya cerraba el grupo «sin fecha»).
+ */
+function partitionEventsByToday(
+  events: IntervalsPlannedEvent[],
+  todayKey: string,
+): { upcomingEvents: IntervalsPlannedEvent[]; recentEvents: IntervalsPlannedEvent[] } {
+  const upcomingEvents: IntervalsPlannedEvent[] = []
+  const recentEvents: IntervalsPlannedEvent[] = []
+  for (const event of events) {
+    const dayKey = dayKeyFromStart(event.start_date_local)
+    if (!dayKey || dayKey >= todayKey) upcomingEvents.push(event)
+    else recentEvents.push(event)
+  }
+  return { upcomingEvents, recentEvents }
+}
+
+/** TSB del día (CTL − ATL del wellness); sin ambos datos, `null`. */
+function tsbFromWellness(day: IntervalsWellnessDay | null): number | null {
+  if (!day || !isFiniteNumber(day.ctl) || !isFiniteNumber(day.atl)) return null
+  return day.ctl - day.atl
+}
+
+interface ResolvedFormLoadLabels {
+  tsbChip: string
+  tsbTransition: string
+  tsbFresh: string
+  tsbOptimal: string
+  tsbHighLoad: string
+  tsbHighRisk: string
+  plannedLoad: string
+  doneLoad: string
+}
+
+/** Zona de forma por TSB, con los cortes de S2/S3 (sin solapes en los bordes). */
+function formZoneForTsb(
+  tsb: number,
+  labels: ResolvedFormLoadLabels,
+): { label: string; className: string } {
+  if (tsb >= 20) {
+    return {
+      label: labels.tsbTransition,
+      className: 'bg-blue-100 text-blue-800 ring-blue-200/70',
+    }
+  }
+  if (tsb >= 5) {
+    return {
+      label: labels.tsbFresh,
+      className: 'bg-emerald-100 text-emerald-800 ring-emerald-200/70',
+    }
+  }
+  if (tsb >= -10) {
+    return {
+      label: labels.tsbOptimal,
+      className: 'bg-indigo-100 text-indigo-800 ring-indigo-200/70',
+    }
+  }
+  if (tsb >= -30) {
+    return {
+      label: labels.tsbHighLoad,
+      className: 'bg-amber-100 text-amber-800 ring-amber-200/70',
+    }
+  }
+  return {
+    label: labels.tsbHighRisk,
+    className: 'bg-red-100 text-red-800 ring-red-200/70',
+  }
+}
+
+function formatTsb(value: number, locale: string): string {
+  return value.toLocaleString(locale, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 1,
+  })
+}
+
+/**
+ * Carga planificada del día: suma en eventos WORKOUT de `icu_training_load`,
+ * con `load_target` solo si el primero no es un número finito. Ambos campos
+ * llegan en runtime pero aún no están en `IntervalsPlannedEvent`, así que se
+ * leen de forma defensiva desde `unknown`.
+ */
+function plannedLoadForEvents(events: IntervalsPlannedEvent[]): number {
+  let total = 0
+  for (const event of events) {
+    if ((event.category ?? '').trim().toUpperCase() !== 'WORKOUT') continue
+    const fields = event as IntervalsPlannedEvent & {
+      icu_training_load?: unknown
+      load_target?: unknown
+    }
+    const value =
+      finiteNumberValue(fields.icu_training_load) ?? finiteNumberValue(fields.load_target)
+    if (value !== null) total += value
+  }
+  return total
+}
+
+/** Carga realizada del día: suma de `icu_training_load` de las actividades. */
+function doneLoadForActivities(activities: IntervalsActivity[]): number {
+  let total = 0
+  for (const activity of activities) {
+    const value = finiteNumberValue(activity.icu_training_load)
+    if (value !== null) total += value
+  }
+  return total
+}
+
 interface ResolvedPlanLabels {
   untitledEvent: string
   showMore: string
@@ -500,6 +631,77 @@ function DoneActivityItem({
   )
 }
 
+/** Chip de forma del día; sin CTL/ATL se pinta un guion sin chip. */
+function DayFormChip({
+  wellness,
+  labels,
+  locale,
+}: {
+  wellness: IntervalsWellnessDay | null
+  labels: ResolvedFormLoadLabels
+  locale: string
+}) {
+  const tsb = tsbFromWellness(wellness)
+  if (tsb === null) {
+    return (
+      <>
+        <span className="text-gray-400" aria-hidden="true">
+          —
+        </span>
+        <span className="sr-only">{labels.tsbChip}: -</span>
+      </>
+    )
+  }
+  const zone = formZoneForTsb(tsb, labels)
+  return (
+    <span
+      className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ring-inset tabular-nums ${zone.className}`}
+    >
+      {labels.tsbChip} {formatTsb(tsb, locale)} · {zone.label}
+    </span>
+  )
+}
+
+/**
+ * Carga planificada vs realizada del día. Sin eventos planificados (día solo
+ * con actividades) muestra solo la realizada; sin ninguna de las dos, nada.
+ */
+function DayLoadIndicator({
+  plannedLoad,
+  doneLoad,
+  hasPlannedEvents,
+  hasActivities,
+  labels,
+  locale,
+}: {
+  plannedLoad: number
+  doneLoad: number
+  hasPlannedEvents: boolean
+  hasActivities: boolean
+  labels: ResolvedFormLoadLabels
+  locale: string
+}) {
+  if (!hasPlannedEvents && !hasActivities) return null
+
+  const text = hasPlannedEvents
+    ? `${labels.plannedLoad} ${formatInteger(plannedLoad, locale)} · ${labels.doneLoad} ${formatInteger(doneLoad, locale)}`
+    : `${labels.doneLoad} ${formatInteger(doneLoad, locale)}`
+  const colorClass =
+    plannedLoad > 0
+      ? doneLoad >= plannedLoad
+        ? 'bg-emerald-50 text-emerald-700 ring-emerald-200/70'
+        : 'bg-amber-50 text-amber-700 ring-amber-200/70'
+      : 'bg-gray-100 text-gray-600 ring-gray-200/70'
+
+  return (
+    <span
+      className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ring-inset tabular-nums ${colorClass}`}
+    >
+      {text}
+    </span>
+  )
+}
+
 /** Chips compactos del wellness del día: FC reposo, readiness y sueño. */
 function WellnessChips({
   day,
@@ -591,10 +793,42 @@ export function IntervalsPlan({
   const doneActivitiesLabel = labels?.doneActivities ?? 'Hecho'
   const noActivityRecordLabel = labels?.noActivityRecord ?? 'sin registro'
   const untitledActivityLabel = labels?.untitledActivity ?? 'Actividad sin título'
+  const upcomingLabel = labels?.upcoming ?? 'Próximos'
+  const recentLabel = labels?.recent ?? 'Recientes'
+  const formLoadLabels: ResolvedFormLoadLabels = {
+    tsbChip: labels?.tsbChip ?? 'TSB',
+    tsbTransition: labels?.tsbTransition ?? 'Transición',
+    tsbFresh: labels?.tsbFresh ?? 'Fresco',
+    tsbOptimal: labels?.tsbOptimal ?? 'Zona óptima',
+    tsbHighLoad: labels?.tsbHighLoad ?? 'Carga alta',
+    tsbHighRisk: labels?.tsbHighRisk ?? 'Alto riesgo',
+    plannedLoad: labels?.plannedLoad ?? 'Carga planificada',
+    doneLoad: labels?.doneLoad ?? 'Carga realizada',
+  }
+
+  const [tabSelection, setTabSelection] = useState<PlanTab | null>(null)
+  const todayKey = todayLocalKey()
+  const { upcomingEvents, recentEvents } = useMemo(
+    () => partitionEventsByToday(events, todayKey),
+    [events, todayKey],
+  )
+  // Por defecto próximos si hay; si no, recientes (con datos reales sin
+  // futuros se ve el historial). Si la pestaña elegida queda vacía, cae a la otra.
+  const defaultTab: PlanTab = upcomingEvents.length > 0 ? 'upcoming' : 'recent'
+  const requestedTab = tabSelection ?? defaultTab
+  const activeTab: PlanTab =
+    requestedTab === 'upcoming'
+      ? upcomingEvents.length > 0 || recentEvents.length === 0
+        ? 'upcoming'
+        : 'recent'
+      : recentEvents.length > 0 || upcomingEvents.length === 0
+        ? 'recent'
+        : 'upcoming'
+  const activeEvents = activeTab === 'upcoming' ? upcomingEvents : recentEvents
 
   const dayGroups = useMemo(
-    () => buildDayGroups(events, activities, wellnessDays, noDateLabel, locale),
-    [events, activities, wellnessDays, noDateLabel, locale],
+    () => buildDayGroups(activeEvents, activities, wellnessDays, noDateLabel, locale),
+    [activeEvents, activities, wellnessDays, noDateLabel, locale],
   )
   // Página en base 0, como el contrato de Pagination (T2): 0 = primera página.
   const [page, setPage] = useState(0)
@@ -606,6 +840,11 @@ export function IntervalsPlan({
     currentPage * daysPerPage,
     (currentPage + 1) * daysPerPage,
   )
+
+  const handleTabChange = (tab: PlanTab) => {
+    setTabSelection(tab)
+    setPage(0)
+  }
 
   const handlePageSizeChange = (nextSize: number) => {
     setDaysPerPage(nextSize)
@@ -646,12 +885,61 @@ export function IntervalsPlan({
         </p>
       ) : (
         <>
+          <div className="mt-4 flex flex-wrap gap-2" role="group">
+            <button
+              type="button"
+              aria-pressed={activeTab === 'upcoming'}
+              disabled={upcomingEvents.length === 0}
+              onClick={() => handleTabChange('upcoming')}
+              className={
+                activeTab === 'upcoming'
+                  ? 'inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1 text-xs font-semibold text-white shadow-sm focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
+                  : 'inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-200 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
+              }
+            >
+              {upcomingLabel}{' '}
+              <span className="tabular-nums">
+                ({upcomingEvents.length.toLocaleString(locale)})
+              </span>
+            </button>
+            <button
+              type="button"
+              aria-pressed={activeTab === 'recent'}
+              disabled={recentEvents.length === 0}
+              onClick={() => handleTabChange('recent')}
+              className={
+                activeTab === 'recent'
+                  ? 'inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-3 py-1 text-xs font-semibold text-white shadow-sm focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
+                  : 'inline-flex items-center gap-1.5 rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-600 transition-colors hover:bg-gray-200 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
+              }
+            >
+              {recentLabel}{' '}
+              <span className="tabular-nums">
+                ({recentEvents.length.toLocaleString(locale)})
+              </span>
+            </button>
+          </div>
           <div className="mt-4 space-y-4">
             {visibleGroups.map((group) => (
               <article key={group.key}>
-                <h3 className="text-sm font-semibold tracking-wide text-gray-800">
-                  {group.label}
-                </h3>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                  <h3 className="text-sm font-semibold tracking-wide text-gray-800">
+                    {group.label}
+                  </h3>
+                  <DayFormChip
+                    wellness={group.wellness}
+                    labels={formLoadLabels}
+                    locale={locale}
+                  />
+                  <DayLoadIndicator
+                    plannedLoad={plannedLoadForEvents(group.events)}
+                    doneLoad={doneLoadForActivities(group.activities)}
+                    hasPlannedEvents={group.events.length > 0}
+                    hasActivities={group.activities.length > 0}
+                    labels={formLoadLabels}
+                    locale={locale}
+                  />
+                </div>
                 <WellnessChips day={group.wellness} labels={wellnessLabels} locale={locale} />
                 {group.events.length === 0 ? (
                   <p className="mt-1.5 flex items-center gap-2 rounded-xl border border-dashed border-gray-200 px-3 py-2.5 text-sm text-gray-500">
