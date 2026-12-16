@@ -1,7 +1,7 @@
 'use client'
 
 import { Fragment, useMemo, useState } from 'react'
-import type { ComponentType } from 'react'
+import type { ComponentType, KeyboardEvent } from 'react'
 import {
   Activity,
   Bike,
@@ -1146,12 +1146,27 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
                     setExpandedFieldIndex((current) =>
                       current === entry.fieldIndex ? null : entry.fieldIndex,
                     )
+                  // La fila solo responde si el foco está en ella misma;
+                  // si viene del botón chevron anidado, manda su
+                  // activación nativa (sin doble toggle).
+                  const onRowKeyDown = (
+                    event: KeyboardEvent<HTMLTableRowElement>,
+                  ) => {
+                    if (event.target !== event.currentTarget) return
+                    if (event.key !== 'Enter' && event.key !== ' ') return
+                    event.preventDefault()
+                    toggleField()
+                  }
 
                   return (
                     <Fragment key={`${entry.fieldIndex}-${entry.row.key ?? ''}`}>
                       <tr
+                        tabIndex={0}
                         onClick={toggleField}
-                        className={`cursor-pointer border-b border-gray-100 last:border-0 hover:bg-gray-50 ${isExpanded ? 'bg-blue-50/50' : ''}`}
+                        onKeyDown={onRowKeyDown}
+                        aria-expanded={isExpanded}
+                        aria-controls={isExpanded ? detailId : undefined}
+                        className={`cursor-pointer border-b border-gray-100 last:border-0 outline-none hover:bg-gray-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500/60 ${isExpanded ? 'bg-blue-50/50' : ''}`}
                       >
                         <td className="max-w-0 overflow-hidden px-3 py-2.5 text-gray-900">
                           <span

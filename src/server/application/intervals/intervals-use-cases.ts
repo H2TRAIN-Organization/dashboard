@@ -93,15 +93,22 @@ function isSensitiveKey(key: string): boolean {
   return (
     lower === "icu_api_key" ||
     lower === "email" ||
+    lower === "scope" ||
     lower.endsWith("_scope") ||
-    lower.includes("token")
+    lower.includes("token") ||
+    lower.includes("apikey") ||
+    lower.includes("api_key") ||
+    lower.includes("password") ||
+    lower.includes("secret") ||
+    lower.includes("authorization")
   );
 }
 
 /**
- * Elimina del atleta cualquier clave sensible (`icu_api_key`, `*_scope`,
- * `*token*`, `email`) antes de que el dato salga del servidor. Recursivo
- * para que tampoco viajen dentro de sportSettings/bikes/shoes anidados.
+ * Elimina del atleta cualquier clave sensible (`icu_api_key`/`apiKey`/
+ * `api_key`, `password`, `secret`, `authorization`, `*_scope`, `*token*`,
+ * `email`) antes de que el dato salga del servidor. Recursivo para que
+ * tampoco viajen dentro de sportSettings/bikes/shoes anidados.
  */
 function redactValue(value: unknown): unknown {
   if (Array.isArray(value)) {
@@ -364,7 +371,8 @@ function powerCurveRecord(payload: unknown): IntervalsRecordItem | null {
     const start = nonEmptyText(rawCurve.start_date_local)?.slice(0, 10);
     const end = nonEmptyText(rawCurve.end_date_local)?.slice(0, 10);
     return {
-      label: "Potencia Ride (5/20 min)",
+      label:
+        parts.length === 2 ? "Potencia Ride (5/20 min)" : "Potencia Ride",
       value: parts.join(" · "),
       ...(start !== undefined && end !== undefined
         ? { detail: `${start} – ${end}` }

@@ -413,7 +413,7 @@ function IntervalsContent() {
           una sección w-full con solo el padding lateral. Alto fijo e igual
           para todas las secciones: el scroll es interno. Fondo transparente
           y padding mínimo para no duplicar las tarjetas internas. */}
-      <section className="w-full px-3 sm:px-6">
+      <section className="w-full px-4 sm:px-8 lg:px-12">
         <div
           ref={sectionPanelRef}
           className="h-[68vh] min-h-[420px] max-h-[900px] w-full max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-gray-200/50 bg-transparent p-2 shadow-sm sm:rounded-3xl sm:p-3"
