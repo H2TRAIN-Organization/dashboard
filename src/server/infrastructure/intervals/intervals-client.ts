@@ -21,7 +21,7 @@ import type {
  * - Authorization: Basic base64(`API_KEY:<apiKey>`), Accept JSON y
  *   User-Agent de navegador (la API filtra clientes sin UA).
  * - Timeout: AbortSignal.timeout(15000).
- * - Errores: 403/404 -> invalid_credentials (en esta API un atleta
+ * - Errores: 401/403/404 -> invalid_credentials (en esta API un atleta
  *   inexistente también devuelve 403); red/timeout/5xx/JSON inválido ->
  *   upstream_error. La clave nunca se registra ni se devuelve.
  */
@@ -154,14 +154,22 @@ export class IntervalsApiClient implements IntervalsGateway {
       }
       return response.data;
     }
-    if (response.status === 403 || response.status === 404) {
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status === 404
+    ) {
       throw new IntervalsInvalidCredentialsError();
     }
     throw new IntervalsUpstreamError();
   }
 
   private requireArray(response: UpstreamResponse): readonly unknown[] {
-    if (response.status === 403 || response.status === 404) {
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status === 404
+    ) {
       throw new IntervalsInvalidCredentialsError();
     }
     if (response.status !== 200 || !Array.isArray(response.data)) {
