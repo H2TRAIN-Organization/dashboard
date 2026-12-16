@@ -12,10 +12,12 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import {
+  Area,
   CartesianGrid,
+  ComposedChart,
   Legend,
   Line,
-  LineChart,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -39,7 +41,11 @@ import { convertWeight, METRIC_UNITS } from '@/lib/intervals/units'
 import type { IntervalsUnits } from '@/lib/intervals/units'
 
 const PAGE_SIZE = 15
-const CHART_DAYS = 30
+const CHART_RANGE_OPTIONS = [30, 90] as const
+type ChartRange = (typeof CHART_RANGE_OPTIONS)[number]
+const DEFAULT_CHART_RANGE: ChartRange = 90
+const WEEKLY_SUMMARY_WEEKS = 8
+const DAY_MS = 86_400_000
 const MISSING = '—'
 
 /**
@@ -75,9 +81,18 @@ export interface IntervalsWellnessLabels {
   atl?: string
   ctl?: string
   atlCtl?: string
+  /** @deprecated Título anterior (30 días); sustituido por `pmcTitle`. */
   atlVsCtl?: string
   rampRate?: string
   latestDay?: string
+  /** Título de la PMC; plantilla con `{days}` (p. ej. «últimos {days} días»). */
+  pmcTitle?: string
+  tsb?: string
+  chartRange?: string
+  chartRange30?: string
+  chartRange90?: string
+  weeklySummary?: string
+  daysWithDataSuffix?: string
 }
 
 export interface IntervalsWellnessProps {
@@ -90,10 +105,22 @@ export interface IntervalsWellnessProps {
   units?: IntervalsUnits
 }
 
-interface AtlCtlPoint {
+interface PmcPoint {
   date: string
   atl: number | null
   ctl: number | null
+  tsb: number | null
+}
+
+interface WeekSummary {
+  /** Lunes de la semana ISO (`YYYY-MM-DD`); clave de agrupación. */
+  mondayId: string
+  startId: string
+  endId: string
+  ctl: number | null
+  atl: number | null
+  rampRateMean: number | null
+  daysWithData: number
 }
 
 function formatNumber(
@@ -131,11 +158,16 @@ function formatSleepCell(day: IntervalsWellnessDay, locale: string): string {
   return parts.length > 0 ? parts.join(' · ') : MISSING
 }
 
-function formatDate(id: string, style: 'long' | 'short', locale: string): string {
+function parseDayId(id: string): Date | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(id)
-  if (match === null) return id
+  if (match === null) return null
   const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])))
-  if (Number.isNaN(date.getTime())) return id
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+function formatDate(id: string, style: 'long' | 'short', locale: string): string {
+  const date = parseDayId(id)
+  if (date === null) return id
   return date.toLocaleDateString(
     locale,
     style === 'long'
@@ -144,19 +176,42 @@ function formatDate(id: string, style: 'long' | 'short', locale: string): string
   )
 }
 
+/** `YYYY-MM-DD` de una fecha UTC (para ids de día). */
+function toDayId(date: Date): string {
+  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
+  const day = String(date.getUTCDate()).padStart(2, '0')
+  return `${date.getUTCFullYear()}-${month}-${day}`
+}
+
+/** Lunes (UTC) de la semana ISO del día dado, o `null` si el id no es fecha. */
+function mondayIdOf(id: string): string | null {
+  const date = parseDayId(id)
+  if (date === null) return null
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7
+  return toDayId(new Date(date.getTime() - daysSinceMonday * DAY_MS))
+}
+
+function addDaysToId(id: string, days: number): string {
+  const date = parseDayId(id)
+  if (date === null) return id
+  return toDayId(new Date(date.getTime() + days * DAY_MS))
+}
+
 function hrvOf(day: IntervalsWellnessDay): number | null {
   return day.hrv ?? day.hrvSDNN ?? null
 }
 
 /**
- * Bloque "Tu día" (wellness): KPIs del último día disponible, gráfica
- * ATL vs CTL de los últimos 30 días recibidos y tabla diaria paginada
- * (15 días por página, más recientes primero). Los valores ausentes se
- * muestran como "—".
+ * Bloque "Tu día" (wellness): KPIs del último día disponible, PMC
+ * (CTL/ATL en el eje izquierdo y TSB = CTL − ATL como área en el eje
+ * derecho) con rango 30/90 días (90 por defecto), tira semanal de las
+ * últimas 8 semanas ISO y tabla diaria paginada (15 días por página,
+ * más recientes primero). Los valores ausentes se muestran como "—".
  */
 export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }: IntervalsWellnessProps) {
   // Página en base 0, como espera `Pagination` (0 = primera página).
   const [page, setPage] = useState(0)
+  const [chartRange, setChartRange] = useState<ChartRange>(DEFAULT_CHART_RANGE)
 
   const locale = labels?.locale ?? 'es-ES'
 
@@ -184,8 +239,14 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
     atl: labels?.atl ?? 'ATL',
     ctl: labels?.ctl ?? 'CTL',
     atlCtl: labels?.atlCtl ?? 'ATL / CTL',
-    atlVsCtl: labels?.atlVsCtl ?? 'ATL vs CTL (últimos 30 días)',
     rampRate: labels?.rampRate ?? 'Ramp rate',
+    pmcTitle: labels?.pmcTitle ?? 'PMC — ATL, CTL y TSB (últimos {days} días)',
+    tsb: labels?.tsb ?? 'TSB (forma)',
+    chartRange: labels?.chartRange ?? 'Rango de la gráfica',
+    chartRange30: labels?.chartRange30 ?? '30 días',
+    chartRange90: labels?.chartRange90 ?? '90 días',
+    weeklySummary: labels?.weeklySummary ?? 'Resumen semanal',
+    daysWithDataSuffix: labels?.daysWithDataSuffix ?? 'días con datos',
   }
 
   // Solo se reenvían las etiquetas definidas: un `undefined` explícito
@@ -205,15 +266,65 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
   const latestHrv = latest !== undefined ? hrvOf(latest) : null
   const latestSleepDuration = latest !== undefined ? formatSleepSecs(latest.sleepSecs) : MISSING
 
-  const chartData: AtlCtlPoint[] = [...sortedDesc]
-    .slice(0, CHART_DAYS)
+  const chartData: PmcPoint[] = [...sortedDesc]
+    .slice(0, chartRange)
     .reverse()
-    .map((day) => ({
-      date: formatDate(day.id, 'short', locale),
-      atl: day.atl ?? null,
-      ctl: day.ctl ?? null,
+    .map((day) => {
+      const atl = day.atl ?? null
+      const ctl = day.ctl ?? null
+      const tsb =
+        atl !== null && ctl !== null && Number.isFinite(atl) && Number.isFinite(ctl)
+          ? Math.round((ctl - atl) * 10) / 10
+          : null
+      return { date: formatDate(day.id, 'short', locale), atl, ctl, tsb }
+    })
+  const hasChartData = chartData.some(
+    (point) => point.atl !== null || point.ctl !== null || point.tsb !== null,
+  )
+
+  // Tira semanal: últimas 8 semanas ISO (lunes–domingo) con datos, en
+  // orden cronológico. CTL/ATL son el último valor disponible de la
+  // semana (`sortedDesc` va de más reciente a más antiguo: gana el
+  // primero no nulo); rampRate es la media de la semana.
+  const weekAccumulators = new Map<
+    string,
+    {
+      ctl: number | null
+      atl: number | null
+      rampSum: number
+      rampCount: number
+      daysWithData: number
+    }
+  >()
+  for (const day of sortedDesc) {
+    const mondayId = mondayIdOf(day.id)
+    if (mondayId === null) continue
+    let week = weekAccumulators.get(mondayId)
+    if (week === undefined) {
+      week = { ctl: null, atl: null, rampSum: 0, rampCount: 0, daysWithData: 0 }
+      weekAccumulators.set(mondayId, week)
+    }
+    week.daysWithData += 1
+    if (week.ctl === null && day.ctl != null && Number.isFinite(day.ctl)) week.ctl = day.ctl
+    if (week.atl === null && day.atl != null && Number.isFinite(day.atl)) week.atl = day.atl
+    if (day.rampRate != null && Number.isFinite(day.rampRate)) {
+      week.rampSum += day.rampRate
+      week.rampCount += 1
+    }
+  }
+  const weeklySummaries: WeekSummary[] = [...weekAccumulators.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, WEEKLY_SUMMARY_WEEKS)
+    .reverse()
+    .map(([mondayId, week]) => ({
+      mondayId,
+      startId: mondayId,
+      endId: addDaysToId(mondayId, 6),
+      ctl: week.ctl,
+      atl: week.atl,
+      rampRateMean: week.rampCount > 0 ? week.rampSum / week.rampCount : null,
+      daysWithData: week.daysWithData,
     }))
-  const hasChartData = chartData.some((point) => point.atl !== null || point.ctl !== null)
 
   const totalPages = Math.max(1, Math.ceil(sortedDesc.length / PAGE_SIZE))
   const currentPage = Math.min(Math.max(page, 0), totalPages - 1)
@@ -374,46 +485,151 @@ export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }
       <ChartCard
         icon={TrendingUp}
         iconGradient="from-blue-500 to-indigo-600"
-        title={t.atlVsCtl}
+        title={t.pmcTitle.replace('{days}', String(chartRange))}
       >
+        <div className="mb-3 flex justify-end">
+          <div
+            role="group"
+            aria-label={t.chartRange}
+            className="flex rounded-full border border-slate-200 bg-white/70 p-0.5"
+          >
+            {CHART_RANGE_OPTIONS.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={chartRange === option}
+                onClick={() => setChartRange(option)}
+                className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
+                  chartRange === option
+                    ? 'bg-blue-600 text-white shadow-sm hover:bg-blue-700'
+                    : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+                }`}
+              >
+                {option === 30 ? t.chartRange30 : t.chartRange90}
+              </button>
+            ))}
+          </div>
+        </div>
         {hasChartData ? (
-          <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 0 }}>
+          <ResponsiveContainer width="100%" height={300}>
+            <ComposedChart data={chartData} margin={{ top: 8, right: 24, left: 0, bottom: 0 }}>
               <CartesianGrid strokeDasharray={CHART_GRID_DASH} stroke={CHART_GRID_STROKE} />
-              <XAxis dataKey="date" tick={CHART_TICK_STYLE} tickLine={false} />
-              <YAxis tick={CHART_TICK_STYLE} tickLine={false} width={36} />
+              <XAxis dataKey="date" tick={CHART_TICK_STYLE} tickLine={false} minTickGap={32} />
+              <YAxis yAxisId="load" tick={CHART_TICK_STYLE} tickLine={false} width={36} />
+              <YAxis
+                yAxisId="tsb"
+                orientation="right"
+                domain={['dataMin', 'dataMax']}
+                tick={CHART_TICK_STYLE}
+                tickLine={false}
+                width={36}
+              />
               <Tooltip
                 contentStyle={CHART_TOOLTIP_CONTENT_STYLE}
                 itemStyle={CHART_TOOLTIP_ITEM_STYLE}
                 labelStyle={CHART_TOOLTIP_LABEL_STYLE}
               />
               <Legend wrapperStyle={{ paddingTop: '12px', fontSize: '13px' }} />
+              <ReferenceLine
+                yAxisId="tsb"
+                y={0}
+                stroke={seriesColor(2)}
+                strokeOpacity={0.6}
+                strokeDasharray="4 4"
+              />
+              <Area
+                yAxisId="tsb"
+                type="monotone"
+                dataKey="tsb"
+                name={t.tsb}
+                stroke={seriesColor(2)}
+                strokeWidth={2}
+                fill={seriesColor(2)}
+                fillOpacity={0.16}
+                dot={false}
+                activeDot={{ r: 4 }}
+                connectNulls={false}
+              />
               <Line
+                yAxisId="load"
                 type="monotone"
                 dataKey="atl"
                 name={t.atl}
                 stroke={seriesColor(0)}
                 strokeWidth={2.5}
-                dot={{ r: 2, strokeWidth: 1 }}
+                dot={chartRange === 90 ? false : { r: 2, strokeWidth: 1 }}
                 activeDot={{ r: 4 }}
                 connectNulls={false}
               />
               <Line
+                yAxisId="load"
                 type="monotone"
                 dataKey="ctl"
                 name={t.ctl}
                 stroke={seriesColor(1)}
                 strokeWidth={2.5}
-                dot={{ r: 2, strokeWidth: 1 }}
+                dot={chartRange === 90 ? false : { r: 2, strokeWidth: 1 }}
                 activeDot={{ r: 4 }}
                 connectNulls={false}
               />
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
         ) : (
           <p className="py-8 text-center text-sm text-slate-500">{t.noResults}</p>
         )}
       </ChartCard>
+
+      {weeklySummaries.length > 0 && (
+        <section
+          aria-label={t.weeklySummary}
+          className="rounded-2xl border border-gray-200/50 bg-white/90 p-4 shadow-lg backdrop-blur-xl sm:rounded-3xl"
+        >
+          <h4 className="mb-3 text-sm font-semibold text-slate-800">{t.weeklySummary}</h4>
+          <div className="flex gap-3 overflow-x-auto pb-1">
+            {weeklySummaries.map((week, index) => {
+              const isLatestWeek = index === weeklySummaries.length - 1
+              return (
+                <article
+                  key={week.mondayId}
+                  className={`min-w-[190px] flex-1 rounded-2xl border p-3 ${
+                    isLatestWeek
+                      ? 'border-blue-300 bg-blue-50/70'
+                      : 'border-slate-200/70 bg-slate-50/70'
+                  }`}
+                >
+                  <p className="text-sm leading-snug font-semibold text-slate-800">
+                    {formatDate(week.startId, 'long', locale)} –{' '}
+                    {formatDate(week.endId, 'long', locale)}
+                  </p>
+                  <div className="mt-2 space-y-1 text-sm text-slate-600">
+                    <p className="flex items-baseline justify-between gap-2">
+                      <span>{t.ctl}</span>
+                      <span className="font-medium text-slate-800 tabular-nums">
+                        {formatNumber(week.ctl, 1, locale)}
+                      </span>
+                    </p>
+                    <p className="flex items-baseline justify-between gap-2">
+                      <span>{t.atl}</span>
+                      <span className="font-medium text-slate-800 tabular-nums">
+                        {formatNumber(week.atl, 1, locale)}
+                      </span>
+                    </p>
+                    <p className="flex items-baseline justify-between gap-2">
+                      <span>{t.rampRate}</span>
+                      <span className="font-medium text-slate-800 tabular-nums">
+                        {formatNumber(week.rampRateMean, 1, locale)}
+                      </span>
+                    </p>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {formatNumber(week.daysWithData, 0, locale)} {t.daysWithDataSuffix}
+                  </p>
+                </article>
+              )
+            })}
+          </div>
+        </section>
+      )}
 
       <div className="bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-2xl sm:rounded-3xl shadow-lg overflow-hidden">
         <div className="overflow-x-auto">

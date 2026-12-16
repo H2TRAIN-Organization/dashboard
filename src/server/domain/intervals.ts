@@ -21,9 +21,28 @@ export interface IntervalsGearItem {
   readonly primary?: unknown;
 }
 
+/** Record legible de Extras (misma forma que consume la vista). */
+export interface IntervalsRecordItem {
+  readonly label: string;
+  readonly value: string;
+  readonly detail?: string;
+  readonly sport?: string;
+}
+
+/**
+ * Intervals de una actividad (GET /activity/{id}/intervals): passthrough ya
+ * redactado de `icu_intervals`/`icu_groups`. Los ítems conservan la forma
+ * de la API (decenas de claves, nulls según deporte); jamás llevan la clave.
+ */
+export interface IntervalsActivityIntervals {
+  readonly activityId: string;
+  readonly intervals: readonly unknown[];
+  readonly groups: readonly unknown[];
+}
+
 export interface IntervalsExtras {
   readonly gear: readonly IntervalsGearItem[];
-  readonly records: readonly unknown[];
+  readonly records: readonly IntervalsRecordItem[];
   readonly routes: readonly unknown[];
 }
 

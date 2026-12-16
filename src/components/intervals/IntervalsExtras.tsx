@@ -4,7 +4,9 @@ import type { ReactNode } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { Bike, Route, Star, TrendingUp, Trophy } from 'lucide-react'
 import type {
+  IntervalsActivity,
   IntervalsExtras as IntervalsExtrasData,
+  IntervalsGearItem,
   IntervalsLabels,
 } from '@/lib/intervals/types'
 import { METRIC_UNITS, metersToKmOrMi } from '@/lib/intervals/units'
@@ -33,6 +35,9 @@ export interface IntervalsExtrasLabels {
   noRoutes?: string
   unnamedGear?: string
   primary?: string
+  gearSessions?: string
+  gearUsedDistance?: string
+  gearNoUsage?: string
 }
 
 export interface IntervalsExtrasProps {
@@ -44,6 +49,14 @@ export interface IntervalsExtrasProps {
    * histórico (≥ 1 km en km con 1 decimal; por debajo, metros enteros).
    */
   units?: IntervalsUnits
+  /**
+   * Actividades cargadas (T37) para calcular el uso real de cada equipo.
+   * Si se omite, el apartado de equipamiento se ve como hasta ahora. Si se
+   * pasa (incluso un array vacío), cada equipo muestra sus sesiones y su
+   * distancia agregada en esas actividades —o 0 sesiones/sin uso— y la
+   * lista se ordena por distancia usada descendente cuando hay uso.
+   */
+  activities?: IntervalsActivity[]
 }
 
 interface ResolvedExtrasLabels {
@@ -57,6 +70,98 @@ interface ResolvedExtrasLabels {
   noRoutes: string
   unnamedGear: string
   primary: string
+  gearSessions: string
+  gearUsedDistance: string
+  gearNoUsage: string
+}
+
+/** Uso real agregado de un equipo a partir de las actividades cargadas. */
+interface GearUsage {
+  sessions: number
+  distanceMeters: number
+  hasDistance: boolean
+}
+
+function normalizeGearName(name: string | null | undefined): string {
+  if (!name) return ''
+  return name
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+}
+
+function gearIdToString(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    return trimmed || null
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  return null
+}
+
+/**
+ * `IntervalsActivity.gear` está tipado solo con `name`, pero el payload
+ * puede traer `id`: se lee de forma defensiva sin cambiar el contrato
+ * compartido. `IntervalsGearItem` no trae campos de reminder/fecha, así
+ * que no se inventan recordatorios de mantenimiento.
+ */
+function getActivityGear(activity: IntervalsActivity): { id: string | null; nameKey: string } {
+  const gear: unknown = activity.gear
+  if (!gear || typeof gear !== 'object') return { id: null, nameKey: '' }
+  const record = gear as Record<string, unknown>
+  return {
+    id: gearIdToString(record.id),
+    nameKey: normalizeGearName(typeof record.name === 'string' ? record.name : null),
+  }
+}
+
+/**
+ * Agrega sesiones y distancia (metros) por equipo. El emparejamiento es
+ * por `gear.id` cuando la actividad lo trae y coincide con un equipo; si
+ * la actividad no trae id —o ningún equipo trae id— se empareja por
+ * nombre normalizado (primer equipo con ese nombre). Un id que no
+ * coincide con ningún equipo no se atribuye por nombre a un homónimo.
+ */
+function aggregateGearUsage(
+  gear: IntervalsGearItem[],
+  activities: IntervalsActivity[],
+): GearUsage[] {
+  const usage: GearUsage[] = gear.map(() => ({
+    sessions: 0,
+    distanceMeters: 0,
+    hasDistance: false,
+  }))
+  const indexById = new Map<string, number>()
+  const indexByName = new Map<string, number>()
+  gear.forEach((item, index) => {
+    const id = gearIdToString(item.id)
+    if (id && !indexById.has(id)) indexById.set(id, index)
+    const nameKey = normalizeGearName(item.name)
+    if (nameKey && !indexByName.has(nameKey)) indexByName.set(nameKey, index)
+  })
+
+  for (const activity of activities) {
+    const { id, nameKey } = getActivityGear(activity)
+    let index: number | undefined
+    if (id) {
+      index = indexById.get(id)
+      if (index === undefined && indexById.size === 0 && nameKey) {
+        index = indexByName.get(nameKey)
+      }
+    } else if (nameKey) {
+      index = indexByName.get(nameKey)
+    }
+    if (index === undefined) continue
+    usage[index].sessions += 1
+    const distance = activity.distance
+    if (typeof distance === 'number' && Number.isFinite(distance) && distance >= 0) {
+      usage[index].distanceMeters += distance
+      usage[index].hasDistance = true
+    }
+  }
+  return usage
 }
 
 /**
@@ -127,7 +232,12 @@ function EmptyBlockText({ text }: { text: string }) {
   )
 }
 
-export function IntervalsExtras({ extras, labels, units = METRIC_UNITS }: IntervalsExtrasProps) {
+export function IntervalsExtras({
+  extras,
+  labels,
+  units = METRIC_UNITS,
+  activities,
+}: IntervalsExtrasProps) {
   const resolved: ResolvedExtrasLabels = {
     locale: labels?.locale ?? 'es-ES',
     recordLabel: labels?.recordLabel ?? 'Récord',
@@ -145,6 +255,9 @@ export function IntervalsExtras({ extras, labels, units = METRIC_UNITS }: Interv
       'Todavía no tienes rutas guardadas. Las rutas que crees o sigas se verán en este apartado.',
     unnamedGear: labels?.unnamedGear ?? 'Equipamiento sin nombre',
     primary: labels?.primary ?? 'Principal',
+    gearSessions: labels?.gearSessions ?? 'Sesiones',
+    gearUsedDistance: labels?.gearUsedDistance ?? 'Distancia en actividades cargadas',
+    gearNoUsage: labels?.gearNoUsage ?? 'Sin uso en las actividades cargadas',
   }
   const title = labels?.extras ?? 'Extras'
   const description =
@@ -158,6 +271,23 @@ export function IntervalsExtras({ extras, labels, units = METRIC_UNITS }: Interv
   const records = extras.records ?? []
   const gear = extras.gear ?? []
   const routes = extras.routes ?? []
+
+  // Sin `activities` no hay uso que mostrar ni reordenación (comportamiento
+  // histórico). Con la prop —aunque sea `[]`— se agrega el uso real y, si
+  // hay sesiones, se ordena por distancia usada descendente (estable ante
+  // empates: conserva el orden original).
+  const gearUsage = activities ? aggregateGearUsage(gear, activities) : null
+  const gearEntries = gear.map((item, index) => ({
+    item,
+    index,
+    usage: gearUsage?.[index] ?? null,
+  }))
+  const hasGearUsage = gearUsage?.some((usage) => usage.sessions > 0) ?? false
+  const sortedGearEntries = hasGearUsage
+    ? [...gearEntries].sort(
+        (a, b) => (b.usage?.distanceMeters ?? 0) - (a.usage?.distanceMeters ?? 0),
+      )
+    : gearEntries
 
   return (
     <div className="space-y-4">
@@ -208,9 +338,12 @@ export function IntervalsExtras({ extras, labels, units = METRIC_UNITS }: Interv
           <EmptyBlockText text={resolved.noGear} />
         ) : (
           <ul className="space-y-2">
-            {gear.map((item, index) => {
+            {sortedGearEntries.map(({ item, index, usage }) => {
               const distance = formatDistance(item.distance, resolved.locale, units)
               const name = item.name?.trim() || resolved.unnamedGear
+              const usedDistance = usage?.hasDistance
+                ? formatDistance(usage.distanceMeters, resolved.locale, units)
+                : null
               return (
                 <li
                   key={item.id ?? `${name}-${index}`}
@@ -226,6 +359,20 @@ export function IntervalsExtras({ extras, labels, units = METRIC_UNITS }: Interv
                   {distance ? (
                     <span className="ml-auto text-sm text-gray-500">
                       {distanceLabel}: {distance}
+                    </span>
+                  ) : null}
+                  {usage ? (
+                    <span className="flex w-full flex-wrap gap-x-4 gap-y-1 text-sm text-gray-500">
+                      <span>
+                        {resolved.gearSessions}: {usage.sessions}
+                      </span>
+                      {usage.sessions > 0 ? (
+                        <span>
+                          {resolved.gearUsedDistance}: {usedDistance ?? '—'}
+                        </span>
+                      ) : (
+                        <span>{resolved.gearNoUsage}</span>
+                      )}
                     </span>
                   ) : null}
                 </li>

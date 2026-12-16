@@ -143,6 +143,26 @@ intervals: {
     ctl?: string
     atlCtl?: string
     atlVsCtl?: string
+    pmcTitle?: string
+    tsb?: string
+    chartRange?: string
+    chartRange30?: string
+    chartRange90?: string
+    weeklySummary?: string
+    daysWithDataSuffix?: string
+    doneActivities?: string
+    noActivityRecord?: string
+    untitledActivity?: string
+    workoutStep?: string
+    workoutSteps?: string
+    gearSessions?: string
+    gearUsedDistance?: string
+    gearNoUsage?: string
+    intervalsTable?: string
+    intervalsLoading?: string
+    intervalsEmpty?: string
+    intervalsError?: string
+    intervalsSkyline?: string
     rampRate?: string
     latestDay?: string
     viewDetails?: string
@@ -1137,6 +1157,26 @@ export const translations: Record<Language, Translations> = {
       ctl: 'CTL',
       atlCtl: 'ATL / CTL',
       atlVsCtl: 'ATL vs CTL (últimos 30 días)',
+      pmcTitle: 'PMC — ATL, CTL y TSB (últimos {days} días)',
+      tsb: 'TSB (forma)',
+      chartRange: 'Rango de la gráfica',
+      chartRange30: '30 días',
+      chartRange90: '90 días',
+      weeklySummary: 'Resumen semanal',
+      daysWithDataSuffix: 'días con datos',
+      doneActivities: 'Hecho',
+      noActivityRecord: 'sin registro',
+      untitledActivity: 'Actividad sin título',
+      workoutStep: 'paso',
+      workoutSteps: 'pasos',
+      gearSessions: 'Sesiones',
+      gearUsedDistance: 'Distancia en actividades cargadas',
+      gearNoUsage: 'Sin uso en las actividades cargadas',
+      intervalsTable: 'Tabla de intervalos',
+      intervalsLoading: 'Cargando intervalos…',
+      intervalsEmpty: 'Sin intervalos para esta actividad',
+      intervalsError: 'No se pudieron cargar los intervalos de esta actividad',
+      intervalsSkyline: 'Skyline de intervalos',
       rampRate: 'Ramp rate',
       latestDay: 'Último día',
       // Trainings (activities)
@@ -2110,6 +2150,26 @@ export const translations: Record<Language, Translations> = {
       ctl: 'CTL',
       atlCtl: 'ATL / CTL',
       atlVsCtl: 'ATL vs CTL (last 30 days)',
+      pmcTitle: 'PMC — ATL, CTL and TSB (last {days} days)',
+      tsb: 'TSB (form)',
+      chartRange: 'Chart range',
+      chartRange30: '30 days',
+      chartRange90: '90 days',
+      weeklySummary: 'Weekly summary',
+      daysWithDataSuffix: 'days with data',
+      doneActivities: 'Done',
+      noActivityRecord: 'no record',
+      untitledActivity: 'Untitled activity',
+      workoutStep: 'step',
+      workoutSteps: 'steps',
+      gearSessions: 'Sessions',
+      gearUsedDistance: 'Distance in loaded activities',
+      gearNoUsage: 'No usage in loaded activities',
+      intervalsTable: 'Intervals table',
+      intervalsLoading: 'Loading intervals…',
+      intervalsEmpty: 'No intervals for this activity',
+      intervalsError: 'Could not load intervals for this activity',
+      intervalsSkyline: 'Intervals skyline',
       rampRate: 'Ramp rate',
       latestDay: 'Latest day',
       // Trainings (activities)

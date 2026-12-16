@@ -1,7 +1,8 @@
 "use client";
 
-import { Fragment, useId, useMemo, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
+import { apiRequest } from "@/lib/api-client";
 import { ActivityTypeIcon } from "@/components/intervals/activity-type-icons";
 import Pagination, { type PaginationLabels } from "@/components/intervals/Pagination";
 import type { IntervalsActivity, IntervalsLabels } from "@/lib/intervals/types";
@@ -53,10 +54,28 @@ export interface ActivitySpecificLabels {
   efficiencyFactor: string;
   decoupling: string;
   zone: string;
+  /** Tabla de intervalos del detalle expandido (T40); opcionales con default ES. */
+  intervalsTable?: string;
+  intervalsLoading?: string;
+  intervalsEmpty?: string;
+  intervalsError?: string;
+  intervalsSkyline?: string;
   locale?: string;
 }
 
-type ResolvedActivityLabels = ActivitySpecificLabels & { distanceMi: string };
+type ResolvedActivityLabels = ActivitySpecificLabels & {
+  distanceMi: string;
+  intervalsTable: string;
+  intervalsLoading: string;
+  intervalsEmpty: string;
+  intervalsError: string;
+  intervalsSkyline: string;
+};
+
+type ActivityIntervalsLoadState =
+  | { status: "loading" }
+  | { status: "ok"; intervals: unknown[]; groups: unknown[] }
+  | { status: "error" };
 
 export interface IntervalsActivitiesProps {
   activities: IntervalsActivity[];
@@ -179,6 +198,32 @@ function formatIntervalSummary(value: unknown): string | null {
   return null;
 }
 
+function isIntervalRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function intervalNumber(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): number | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+function intervalText(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | null {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
 function hasPositiveValues(values: Array<number | null> | null | undefined): boolean {
   return values?.some((value) => isFiniteNumber(value) && value > 0) ?? false;
 }
@@ -239,12 +284,179 @@ function ZoneBars({
   );
 }
 
+function IntervalsSkyline({
+  intervals,
+  labels,
+}: {
+  intervals: unknown[];
+  labels: ResolvedActivityLabels;
+}) {
+  const rows = intervals.map((item) => {
+    const record = isIntervalRecord(item) ? item : {};
+    return {
+      duration: intervalNumber(record, ["moving_time", "elapsed_time"]),
+      intensity: intervalNumber(record, ["intensity"]),
+    };
+  });
+  const useIntensity = rows.some(
+    (row) => row.intensity !== null && row.intensity > 0,
+  );
+  const values = rows.map((row) => {
+    const value = useIntensity ? row.intensity : row.duration;
+    return value !== null && value > 0 ? value : 0;
+  });
+  const max = values.reduce<number>((maxValue, value) => Math.max(maxValue, value), 0);
+  if (max <= 0) return null;
+
+  return (
+    <div>
+      <h5 className="mb-2 text-xs font-semibold tracking-wide text-gray-700 uppercase">
+        {labels.intervalsSkyline}
+      </h5>
+      <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+        {rows.map((row, index) => {
+          const value = values[index] ?? 0;
+          const percent = (value / max) * 100;
+          const caption = useIntensity
+            ? row.intensity !== null
+              ? `${formatDecimal(row.intensity, 0, labels.locale)} %`
+              : EMPTY
+            : formatDuration(row.duration);
+          return (
+            <div
+              key={`skyline-${index}`}
+              className="grid grid-cols-[3rem_1fr_6rem] items-center gap-2"
+            >
+              <span className="text-xs font-medium text-gray-600 tabular-nums">
+                #{index + 1}
+              </span>
+              <div
+                className="h-2 overflow-hidden rounded-full bg-gray-200/80"
+                aria-hidden="true"
+              >
+                <div
+                  className="h-full rounded-full bg-indigo-500"
+                  style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+                />
+              </div>
+              <span className="text-right text-xs whitespace-nowrap text-gray-600 tabular-nums">
+                {caption}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ActivityIntervalsSection({
+  state,
+  labels,
+}: {
+  state: ActivityIntervalsLoadState | undefined;
+  labels: ResolvedActivityLabels;
+}) {
+  return (
+    <div>
+      <h4 className="mb-2 text-xs font-semibold tracking-wide text-gray-700 uppercase">
+        {labels.intervalsTable}
+      </h4>
+
+      {state === undefined || state.status === "loading" ? (
+        <p className="text-sm text-gray-500">{labels.intervalsLoading}</p>
+      ) : null}
+
+      {state?.status === "error" ? (
+        <p className="text-sm text-gray-500">{labels.intervalsError}</p>
+      ) : null}
+
+      {state?.status === "ok" && state.intervals.length === 0 ? (
+        <p className="text-sm text-gray-500">{labels.intervalsEmpty}</p>
+      ) : null}
+
+      {state?.status === "ok" && state.intervals.length > 0 ? (
+        <div className="space-y-4">
+          <IntervalsSkyline intervals={state.intervals} labels={labels} />
+
+          <div className="max-h-80 overflow-auto rounded-xl border border-gray-200/70 bg-white">
+            <table className="w-full min-w-[520px] text-sm">
+              <thead>
+                <tr className="border-b border-gray-200/80 text-left text-xs tracking-wide text-gray-500 uppercase">
+                  <th scope="col" className="px-3 py-2 font-semibold">
+                    {labels.type}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {labels.duration}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {labels.averageHr}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {labels.averagePower}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {labels.intensity}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {state.intervals.map((item, index) => {
+                  const record = isIntervalRecord(item) ? item : {};
+                  const intensity = intervalNumber(record, ["intensity"]);
+                  return (
+                    <tr
+                      key={`interval-${index}`}
+                      className="border-b border-gray-100 last:border-b-0"
+                    >
+                      <td className="px-3 py-2 whitespace-nowrap text-gray-700">
+                        {intervalText(record, ["type", "label"]) ?? EMPTY}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatDuration(
+                          intervalNumber(record, ["moving_time", "elapsed_time"]),
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatInt(
+                          intervalNumber(record, ["average_heartrate"]),
+                          labels.locale,
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatInt(
+                          intervalNumber(record, [
+                            "average_watts",
+                            "weighted_average_watts",
+                          ]),
+                          labels.locale,
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {intensity !== null
+                          ? `${formatDecimal(intensity, 0, labels.locale)} %`
+                          : EMPTY}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ActivityDetail({
   activity,
   labels,
+  intervalsState,
 }: {
   activity: IntervalsActivity;
   labels: ResolvedActivityLabels;
+  intervalsState?: ActivityIntervalsLoadState;
 }) {
   const summary = formatIntervalSummary(activity.interval_summary);
   const hasZones =
@@ -321,6 +533,8 @@ function ActivityDetail({
           </div>
         ))}
       </div>
+
+      <ActivityIntervalsSection state={intervalsState} labels={labels} />
     </div>
   );
 }
@@ -332,8 +546,25 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
   const [pageIndex, setPageIndex] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set());
+  // Intervals por actividad (T40): carga perezosa al expandir, caché en
+  // memoria solo de éxitos; los errores no se cachean (reintenta al reabrir).
+  const [intervalsByActivity, setIntervalsByActivity] = useState<
+    Readonly<Record<string, ActivityIntervalsLoadState>>
+  >({});
+  const intervalsCacheRef = useRef(
+    new Map<string, { intervals: unknown[]; groups: unknown[] }>(),
+  );
+  const intervalsInFlightRef = useRef(new Map<string, AbortController>());
   const searchId = useId();
   const typeId = useId();
+
+  useEffect(() => {
+    const inFlight = intervalsInFlightRef.current;
+    return () => {
+      inFlight.forEach((controller) => controller.abort());
+      inFlight.clear();
+    };
+  }, []);
 
   const locale = labels?.locale ?? "es-ES";
 
@@ -367,6 +598,12 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
     efficiencyFactor: labels?.efficiencyFactor ?? "Factor de eficiencia (EF)",
     decoupling: labels?.decoupling ?? "Decoupling (%)",
     zone: labels?.zone ?? "Z",
+    intervalsTable: labels?.intervalsTable ?? "Tabla de intervalos",
+    intervalsLoading: labels?.intervalsLoading ?? "Cargando intervalos…",
+    intervalsEmpty: labels?.intervalsEmpty ?? "Sin intervalos para esta actividad",
+    intervalsError:
+      labels?.intervalsError ?? "No se pudieron cargar los intervalos de esta actividad",
+    intervalsSkyline: labels?.intervalsSkyline ?? "Skyline de intervalos",
     locale,
   };
 
@@ -431,6 +668,56 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
     setPageIndex(0);
   }
 
+  function loadActivityIntervals(activityId: string) {
+    if (intervalsCacheRef.current.has(activityId)) return;
+    if (intervalsInFlightRef.current.has(activityId)) return;
+
+    const controller = new AbortController();
+    intervalsInFlightRef.current.set(activityId, controller);
+    setIntervalsByActivity((current) =>
+      current[activityId]?.status === "ok"
+        ? current
+        : { ...current, [activityId]: { status: "loading" } },
+    );
+
+    void (async () => {
+      try {
+        const raw = await apiRequest<unknown>(
+          `/api/intervals/activity-intervals?id=${encodeURIComponent(activityId)}`,
+          { signal: controller.signal },
+        );
+        if (controller.signal.aborted) return;
+        const intervals =
+          isIntervalRecord(raw) && Array.isArray(raw.intervals)
+            ? raw.intervals
+            : [];
+        const groups =
+          isIntervalRecord(raw) && Array.isArray(raw.groups) ? raw.groups : [];
+        intervalsCacheRef.current.set(activityId, { intervals, groups });
+        setIntervalsByActivity((current) => ({
+          ...current,
+          [activityId]: { status: "ok", intervals, groups },
+        }));
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === "AbortError")
+        ) {
+          return;
+        }
+        // Error silencioso: texto en el detalle, sin romper la vista.
+        setIntervalsByActivity((current) => ({
+          ...current,
+          [activityId]: { status: "error" },
+        }));
+      } finally {
+        if (intervalsInFlightRef.current.get(activityId) === controller) {
+          intervalsInFlightRef.current.delete(activityId);
+        }
+      }
+    })();
+  }
+
   function toggleExpanded(id: string) {
     const willExpand = !expandedIds.has(id);
     setExpandedIds((current) => {
@@ -440,6 +727,7 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
       return next;
     });
     if (willExpand) {
+      loadActivityIntervals(id);
       // La fila de detalle es in-flow tras su fila dentro del contenedor
       // `overflow-x-auto`: al montarse empuja el contenido siguiente y el
       // scroll del contenedor/página hace que parezca crecer hacia arriba,
@@ -453,6 +741,11 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
             ?.scrollIntoView({ block: "nearest" });
         });
       });
+    } else {
+      // Al cerrar, la petición en vuelo queda obsoleta: se aborta y su
+      // resultado se descarta (la caché solo guarda éxitos completos).
+      intervalsInFlightRef.current.get(id)?.abort();
+      intervalsInFlightRef.current.delete(id);
     }
   }
 
@@ -629,7 +922,11 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
                       <tr>
                         <td colSpan={columnCount} className="bg-slate-50/70 px-3 py-4 sm:px-4">
                           <div id={detailId}>
-                            <ActivityDetail activity={activity} labels={t} />
+                            <ActivityDetail
+                              activity={activity}
+                              labels={t}
+                              intervalsState={intervalsByActivity[activity.id]}
+                            />
                           </div>
                         </td>
                       </tr>

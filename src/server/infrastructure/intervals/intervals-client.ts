@@ -5,6 +5,7 @@ import { Buffer } from "node:buffer";
 import {
   IntervalsInvalidCredentialsError,
   IntervalsUpstreamError,
+  type IntervalsActivityIntervals,
   type IntervalsAthleteRecord,
   type IntervalsCredential,
 } from "@/server/domain/intervals";
@@ -139,6 +140,67 @@ export class IntervalsApiClient implements IntervalsGateway {
     return response.data.filter(
       (item): item is Record<string, unknown> => isRecord(item),
     );
+  }
+
+  async fetchActivityIntervals(
+    credential: IntervalsCredential,
+    activityId: string,
+  ): Promise<IntervalsActivityIntervals> {
+    const response = await this.request(
+      `/api/v1/activity/${encodeURIComponent(activityId)}/intervals`,
+      credential,
+    );
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status === 404
+    ) {
+      throw new IntervalsInvalidCredentialsError();
+    }
+    if (response.status !== 200 || !isRecord(response.data)) {
+      throw new IntervalsUpstreamError();
+    }
+    // Forma segura ante arrays ausentes: lista vacía, nunca error de vista.
+    const intervals = Array.isArray(response.data.icu_intervals)
+      ? response.data.icu_intervals
+      : [];
+    const groups = Array.isArray(response.data.icu_groups)
+      ? response.data.icu_groups
+      : [];
+    return { activityId, intervals, groups };
+  }
+
+  async fetchActivityBestEfforts(
+    credential: IntervalsCredential,
+    activityId: string,
+  ): Promise<readonly Readonly<Record<string, unknown>>[] | null> {
+    const response = await this.request(
+      `/api/v1/activity/${encodeURIComponent(activityId)}/best-efforts?stream=distance&distance=1000`,
+      credential,
+    );
+    if (response.status !== 200 || !isRecord(response.data)) {
+      return null;
+    }
+    const efforts = response.data.efforts;
+    if (!Array.isArray(efforts)) {
+      return null;
+    }
+    return efforts.filter(
+      (item): item is Record<string, unknown> => isRecord(item),
+    );
+  }
+
+  async fetchAthletePowerCurves(
+    credential: IntervalsCredential,
+  ): Promise<Readonly<Record<string, unknown>> | null> {
+    const response = await this.request(
+      `/api/v1/athlete/${encodeURIComponent(credential.athleteId)}/power-curves.json?type=Ride`,
+      credential,
+    );
+    if (response.status !== 200 || !isRecord(response.data)) {
+      return null;
+    }
+    return response.data;
   }
 
   private async fetchAthleteRecord(

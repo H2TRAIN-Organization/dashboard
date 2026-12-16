@@ -29,6 +29,10 @@ import { jsonResult, type HttpResult } from "../problem";
  *   overview: 200 {athlete, wellness, activities, plannedEvents, extras, source}
  *             409 {error:'not_connected'}
  *             401/502/503 con {error:...} análogo
+ *   activity-intervals: 200 {activityId, intervals, groups} (passthrough
+ *             redactado de GET /activity/{id}/intervals; sin apiKey jamás)
+ *             400 {error:'invalid_request'} (sin `id`)
+ *             409 {error:'not_connected'} / 401/502/503 análogos
  *
  * La apiKey de entrada jamás se ecoa en ninguna respuesta.
  */
@@ -47,6 +51,10 @@ export interface IntervalsHttpHandlers {
   overview(input: {
     token: string | undefined;
     athleteId: string | null;
+  }): Promise<HttpResult>;
+  activityIntervals(input: {
+    token: string | undefined;
+    activityId: string | null;
   }): Promise<HttpResult>;
 }
 
@@ -175,6 +183,19 @@ export function createIntervalsHttpHandlers(
           athleteId: input.athleteId,
         });
         return jsonResult(200, overview);
+      } catch (error) {
+        return errorResult(error, "plain");
+      }
+    },
+
+    async activityIntervals(input) {
+      try {
+        const actor = await requireActor(deps, input.token);
+        const result = await deps.useCases.getActivityIntervals(
+          actor,
+          input.activityId ?? "",
+        );
+        return jsonResult(200, result);
       } catch (error) {
         return errorResult(error, "plain");
       }

@@ -2,11 +2,16 @@
 
 import { useMemo, useState } from 'react'
 import { CalendarDays, Clock, Sparkles } from 'lucide-react'
+import { ActivityTypeIcon } from '@/components/intervals/activity-type-icons'
 import Pagination, { type PaginationLabels } from '@/components/intervals/Pagination'
 import type {
+  IntervalsActivity,
   IntervalsLabels,
   IntervalsPlannedEvent,
+  IntervalsWellnessDay,
 } from '@/lib/intervals/types'
+import { METRIC_UNITS, metersToKmOrMi } from '@/lib/intervals/units'
+import type { IntervalsUnits } from '@/lib/intervals/units'
 
 /**
  * Etiquetas propias de esta vista. Se intersectan con `Partial<IntervalsLabels>`
@@ -25,10 +30,31 @@ export interface IntervalsPlanLabels {
   showLess?: string
   plannedEvent?: string
   plannedEvents?: string
+  doneActivities?: string
+  noActivityRecord?: string
+  untitledActivity?: string
+  workoutStep?: string
+  workoutSteps?: string
+  duration?: string
+  restingHR?: string
+  restingHRUnit?: string
+  readiness?: string
+  sleep?: string
 }
 
 export interface IntervalsPlanProps {
   events: IntervalsPlannedEvent[]
+  /**
+   * Actividades realizadas para la vista «día unido» (T36). Sin prop
+   * (`undefined`) la vista se ve como hasta hoy; un array vacío explícito
+   * significa «datos cableados, sin actividades» y activa el chip
+   * «sin registro» en los días planificados sin actividad.
+   */
+  activities?: IntervalsActivity[]
+  /** Wellness por día (join por `id` YYYY-MM-DD). Sin prop, sin chips. */
+  wellnessDays?: IntervalsWellnessDay[]
+  /** Unidades de visualización; por defecto métrico (km). */
+  units?: IntervalsUnits
   labels?: Partial<IntervalsLabels> & IntervalsPlanLabels
 }
 
@@ -41,6 +67,8 @@ interface DayGroup {
   key: string
   label: string
   events: IntervalsPlannedEvent[]
+  activities: IntervalsActivity[]
+  wellness: IntervalsWellnessDay | null
 }
 
 function dayKeyFromStart(startDateLocal: string | null | undefined): string | null {
@@ -86,14 +114,168 @@ function compareEvents(
   return (left.name ?? '').localeCompare(right.name ?? '', locale)
 }
 
+function isFiniteNumber(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+/** Segundos a `h:mm:ss` si hay horas; si no, `m:ss` (compacto, como zonas). */
+function formatCompactDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.floor(totalSeconds))
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  const rest = seconds % 60
+  return hours > 0 ? `${hours}:${pad2(minutes)}:${pad2(rest)}` : `${minutes}:${pad2(rest)}`
+}
+
+/** Segundos de sueño a `h:mm` (p. ej. 27000 → "7:30"), como en Wellness. */
+function formatSleepDuration(totalSeconds: number): string {
+  const totalMinutes = Math.round(totalSeconds / 60)
+  return `${Math.floor(totalMinutes / 60)}:${pad2(totalMinutes % 60)}`
+}
+
+function formatInteger(value: number, locale: string): string {
+  return Math.round(value).toLocaleString(locale, {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
+  })
+}
+
+function dayKeyFromActivity(activity: IntervalsActivity): string | null {
+  return dayKeyFromStart(activity.start_date_local) ?? dayKeyFromStart(activity.start_date)
+}
+
+function compareActivities(
+  left: IntervalsActivity,
+  right: IntervalsActivity,
+  locale: string,
+): number {
+  const leftTime =
+    timeFromStart(left.start_date_local) ?? timeFromStart(left.start_date) ?? '99:99'
+  const rightTime =
+    timeFromStart(right.start_date_local) ?? timeFromStart(right.start_date) ?? '99:99'
+  if (leftTime !== rightTime) return leftTime.localeCompare(rightTime)
+  const byName = (left.name ?? '').localeCompare(right.name ?? '', locale)
+  return byName !== 0 ? byName : left.id.localeCompare(right.id, locale)
+}
+
+interface WorkoutDocSummary {
+  stepsCount: number | null
+  totalSecs: number | null
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function positiveFiniteNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/** Duración legible de un paso suelto, solo en campos inequívocos de segundos. */
+function stepDurationSecs(step: Record<string, unknown>): number | null {
+  return (
+    positiveFiniteNumber(step.durationSecs) ??
+    positiveFiniteNumber(step.duration_secs) ??
+    positiveFiniteNumber(step.secs) ??
+    positiveFiniteNumber(step.duration)
+  )
+}
+
+/**
+ * Cuenta pasos hoja recorriendo `steps` (los bloques con `steps` anidados no
+ * cuentan como paso) y suma duraciones solo si TODOS los pasos aportan una
+ * duración legible; en caso contrario el total es `null` (no se inventa una
+ * suma parcial). Un bloque con `reps`/`repetitions` legible multiplica; si el
+ * multiplicador está presente pero no es legible, el total queda incompleto.
+ */
+function summarizeStepList(steps: unknown[]): { count: number; totalSecs: number | null } {
+  let count = 0
+  let totalSecs = 0
+  let complete = true
+
+  for (const entry of steps) {
+    if (typeof entry === 'string') {
+      if (entry.trim()) count += 1
+      complete = false
+      continue
+    }
+    if (!isRecord(entry)) {
+      complete = false
+      continue
+    }
+
+    const nestedSteps = entry.steps
+    if (Array.isArray(nestedSteps)) {
+      const nested = summarizeStepList(nestedSteps)
+      count += nested.count
+      const reps =
+        positiveFiniteNumber(entry.reps) ?? positiveFiniteNumber(entry.repetitions)
+      if (reps !== null) {
+        if (nested.totalSecs !== null) totalSecs += nested.totalSecs * reps
+        else complete = false
+      } else if ('reps' in entry || 'repetitions' in entry || entry.type === 'repeat') {
+        complete = false
+      } else if (nested.totalSecs !== null) {
+        totalSecs += nested.totalSecs
+      } else {
+        complete = false
+      }
+      continue
+    }
+
+    count += 1
+    const duration = stepDurationSecs(entry)
+    if (duration === null) complete = false
+    else totalSecs += duration
+  }
+
+  return { count, totalSecs: complete && count > 0 ? totalSecs : null }
+}
+
+/**
+ * Preview breve de `workout_doc`: nº de pasos de `steps` y duración total
+ * solo si se puede derivar sin inventar (el `durationSecs` explícito del
+ * documento manda sobre la suma de pasos). Estructura no legible → `null`.
+ */
+function summarizeWorkoutDoc(workoutDoc: unknown): WorkoutDocSummary {
+  if (!isRecord(workoutDoc)) return { stepsCount: null, totalSecs: null }
+
+  const explicitTotal =
+    positiveFiniteNumber(workoutDoc.durationSecs) ??
+    positiveFiniteNumber(workoutDoc.duration_secs)
+
+  let stepsCount: number | null = null
+  let totalSecs = explicitTotal
+  if (Array.isArray(workoutDoc.steps) && workoutDoc.steps.length > 0) {
+    const summary = summarizeStepList(workoutDoc.steps)
+    stepsCount = summary.count > 0 ? summary.count : null
+    totalSecs = explicitTotal ?? summary.totalSecs
+  }
+
+  return { stepsCount, totalSecs }
+}
+
 /**
  * Agrupa por día y genera también los días sin eventos entre el primero y el
  * último día con eventos, para que la semana se lea completa (días libres
  * incluidos) y la paginación cuente días como ítems. Los eventos sin fecha
  * válida cierran la lista en un grupo propio.
+ *
+ * Vista «día unido» (T36): actividades y wellness se unen por la parte de
+ * fecha local (`start_date_local`/`start_date` y el `id` YYYY-MM-DD). Solo se
+ * leen al construir cada grupo generado desde los eventos, así que una
+ * actividad o wellness fuera del rango primero–último evento nunca crea un
+ * día nuevo ni se muestra; dentro del rango sí aparece bajo su día aunque
+ * ese día no tenga evento planificado.
  */
 function buildDayGroups(
   events: IntervalsPlannedEvent[],
+  activities: IntervalsActivity[] | undefined,
+  wellnessDays: IntervalsWellnessDay[] | undefined,
   noDateLabel: string,
   locale: string,
 ): DayGroup[] {
@@ -114,6 +296,26 @@ function buildDayGroups(
     }
   }
 
+  const activitiesByDay = new Map<string, IntervalsActivity[]>()
+  for (const activity of activities ?? []) {
+    const dayKey = dayKeyFromActivity(activity)
+    if (!dayKey) continue
+    const dayActivities = activitiesByDay.get(dayKey)
+    if (dayActivities) {
+      dayActivities.push(activity)
+    } else {
+      activitiesByDay.set(dayKey, [activity])
+    }
+  }
+
+  const wellnessByDay = new Map<string, IntervalsWellnessDay>()
+  for (const day of wellnessDays ?? []) {
+    const dayKey = dayKeyFromStart(day.id)
+    // Primera entrada por día: el `id` debería ser único por fecha.
+    if (!dayKey || wellnessByDay.has(dayKey)) continue
+    wellnessByDay.set(dayKey, day)
+  }
+
   const datedKeys = [...byDay.keys()].sort()
   const groups: DayGroup[] = []
 
@@ -126,6 +328,10 @@ function buildDayGroups(
         key: dayKey,
         label: formatDayLabel(dayKey, locale),
         events: [...dayEvents].sort((left, right) => compareEvents(left, right, locale)),
+        activities: [...(activitiesByDay.get(dayKey) ?? [])].sort((left, right) =>
+          compareActivities(left, right, locale),
+        ),
+        wellness: wellnessByDay.get(dayKey) ?? null,
       })
       dayKey = nextDayKey(dayKey)
     }
@@ -136,6 +342,10 @@ function buildDayGroups(
       key: UNDATED_DAY_KEY,
       label: noDateLabel,
       events: [...undated].sort((left, right) => compareEvents(left, right, locale)),
+      // Sin fecha no hay join posible: el grupo «sin fecha» nunca recibe
+      // actividades ni wellness.
+      activities: [],
+      wellness: null,
     })
   }
 
@@ -146,6 +356,19 @@ interface ResolvedPlanLabels {
   untitledEvent: string
   showMore: string
   showLess: string
+  workoutStep: string
+  workoutSteps: string
+  duration: string
+  locale: string
+  /** El preview solo se pinta con props nuevas (T36); sin ellas, como hoy. */
+  showWorkoutPreview: boolean
+}
+
+interface ResolvedWellnessLabels {
+  restingHR: string
+  restingHRUnit: string
+  readiness: string
+  sleep: string
 }
 
 function PlannedEventItem({
@@ -159,6 +382,9 @@ function PlannedEventItem({
   const description = event.description?.trim() ?? ''
   const isLongDescription = description.length > LONG_DESCRIPTION_LENGTH
   const time = timeFromStart(event.start_date_local)
+  const workoutSummary = labels.showWorkoutPreview
+    ? summarizeWorkoutDoc(event.workout_doc)
+    : { stepsCount: null, totalSecs: null }
   const badges = [event.type, event.category]
     .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
     .map((value) => value.trim())
@@ -189,6 +415,21 @@ function PlannedEventItem({
           </span>
         ) : null}
       </div>
+      {workoutSummary.stepsCount !== null || workoutSummary.totalSecs !== null ? (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {workoutSummary.stepsCount !== null ? (
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 tabular-nums">
+              {workoutSummary.stepsCount.toLocaleString(labels.locale)}{' '}
+              {workoutSummary.stepsCount === 1 ? labels.workoutStep : labels.workoutSteps}
+            </span>
+          ) : null}
+          {workoutSummary.totalSecs !== null ? (
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600 tabular-nums">
+              {labels.duration} {formatCompactDuration(workoutSummary.totalSecs)}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {description ? (
         <div className="mt-1">
           <p
@@ -214,12 +455,129 @@ function PlannedEventItem({
   )
 }
 
-export function IntervalsPlan({ events, labels }: IntervalsPlanProps) {
+function DoneActivityItem({
+  activity,
+  locale,
+  units,
+  untitledActivity,
+}: {
+  activity: IntervalsActivity
+  locale: string
+  units: IntervalsUnits
+  untitledActivity: string
+}) {
+  const effectiveType = activity.type?.trim() || activity.sub_type?.trim() || undefined
+  const rawDuration = isFiniteNumber(activity.moving_time)
+    ? activity.moving_time
+    : activity.elapsed_time
+  const metaParts: string[] = []
+  if (isFiniteNumber(rawDuration) && rawDuration >= 0) {
+    metaParts.push(formatCompactDuration(rawDuration))
+  }
+  const distance = metersToKmOrMi(activity.distance, units)
+  if (distance && distance.value >= 0) {
+    metaParts.push(
+      `${distance.value.toLocaleString(locale, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })} ${distance.unit}`,
+    )
+  }
+
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-emerald-100 bg-emerald-50/40 px-3 py-2 text-sm">
+      <ActivityTypeIcon type={effectiveType} className="size-5 shrink-0 text-emerald-700" />
+      <span className="font-medium text-gray-900">
+        {activity.name?.trim() || untitledActivity}
+      </span>
+      {effectiveType ? <span className="text-xs text-gray-500">{effectiveType}</span> : null}
+      {metaParts.length > 0 ? (
+        <span className="ml-auto text-xs text-gray-600 tabular-nums">
+          {metaParts.join(' · ')}
+        </span>
+      ) : null}
+    </li>
+  )
+}
+
+/** Chips compactos del wellness del día: FC reposo, readiness y sueño. */
+function WellnessChips({
+  day,
+  labels,
+  locale,
+}: {
+  day: IntervalsWellnessDay | null
+  labels: ResolvedWellnessLabels
+  locale: string
+}) {
+  if (!day) return null
+
+  const chips: Array<{ key: string; text: string }> = []
+  if (isFiniteNumber(day.restingHR)) {
+    chips.push({
+      key: 'restingHR',
+      text: `${labels.restingHR} ${formatInteger(day.restingHR, locale)} ${labels.restingHRUnit}`,
+    })
+  }
+  if (isFiniteNumber(day.readiness)) {
+    chips.push({
+      key: 'readiness',
+      text: `${labels.readiness} ${formatInteger(day.readiness, locale)}`,
+    })
+  }
+  const sleepParts: string[] = []
+  if (isFiniteNumber(day.sleepSecs) && day.sleepSecs >= 0) {
+    sleepParts.push(formatSleepDuration(day.sleepSecs))
+  }
+  if (isFiniteNumber(day.sleepScore)) {
+    sleepParts.push(formatInteger(day.sleepScore, locale))
+  }
+  if (sleepParts.length > 0) {
+    chips.push({ key: 'sleep', text: `${labels.sleep} ${sleepParts.join(' · ')}` })
+  }
+
+  if (chips.length === 0) return null
+
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1.5">
+      {chips.map((chip) => (
+        <span
+          key={chip.key}
+          className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 tabular-nums"
+        >
+          {chip.text}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+export function IntervalsPlan({
+  events,
+  activities,
+  wellnessDays,
+  units = METRIC_UNITS,
+  labels,
+}: IntervalsPlanProps) {
   const locale = labels?.locale ?? 'es-ES'
+  const hasActivitiesProp = activities !== undefined
   const resolved: ResolvedPlanLabels = {
     untitledEvent: labels?.untitledEvent ?? 'Entrenamiento sin título',
     showMore: labels?.showMore ?? 'Ver más',
     showLess: labels?.showLess ?? 'Ver menos',
+    workoutStep: labels?.workoutStep ?? 'paso',
+    workoutSteps: labels?.workoutSteps ?? 'pasos',
+    duration: labels?.duration ?? 'Duración',
+    locale,
+    // Sin ninguna prop nueva la vista queda idéntica a hoy (T36), incluido
+    // no pintar el preview de `workout_doc`.
+    showWorkoutPreview: activities !== undefined || wellnessDays !== undefined,
+  }
+  const wellnessLabels: ResolvedWellnessLabels = {
+    restingHR: labels?.restingHR ?? 'FC reposo',
+    restingHRUnit: labels?.restingHRUnit ?? 'lpm',
+    readiness: labels?.readiness ?? 'Readiness',
+    sleep: labels?.sleep ?? 'Sueño',
   }
   const title = labels?.weeklyPlanning ?? labels?.planning ?? 'Semana planificada'
   const emptyText =
@@ -230,10 +588,13 @@ export function IntervalsPlan({ events, labels }: IntervalsPlanProps) {
   const noDateLabel = labels?.noDate ?? 'Sin fecha programada'
   const plannedEventLabel = labels?.plannedEvent ?? 'evento planificado'
   const plannedEventsLabel = labels?.plannedEvents ?? 'eventos planificados'
+  const doneActivitiesLabel = labels?.doneActivities ?? 'Hecho'
+  const noActivityRecordLabel = labels?.noActivityRecord ?? 'sin registro'
+  const untitledActivityLabel = labels?.untitledActivity ?? 'Actividad sin título'
 
   const dayGroups = useMemo(
-    () => buildDayGroups(events, noDateLabel, locale),
-    [events, noDateLabel, locale],
+    () => buildDayGroups(events, activities, wellnessDays, noDateLabel, locale),
+    [events, activities, wellnessDays, noDateLabel, locale],
   )
   // Página en base 0, como el contrato de Pagination (T2): 0 = primera página.
   const [page, setPage] = useState(0)
@@ -291,6 +652,7 @@ export function IntervalsPlan({ events, labels }: IntervalsPlanProps) {
                 <h3 className="text-sm font-semibold tracking-wide text-gray-800">
                   {group.label}
                 </h3>
+                <WellnessChips day={group.wellness} labels={wellnessLabels} locale={locale} />
                 {group.events.length === 0 ? (
                   <p className="mt-1.5 flex items-center gap-2 rounded-xl border border-dashed border-gray-200 px-3 py-2.5 text-sm text-gray-500">
                     <Sparkles className="h-4 w-4 text-blue-500" aria-hidden="true" />
@@ -303,6 +665,34 @@ export function IntervalsPlan({ events, labels }: IntervalsPlanProps) {
                     ))}
                   </ul>
                 )}
+                {group.activities.length > 0 ? (
+                  <div className="mt-2">
+                    <h4 className="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">
+                      {doneActivitiesLabel}
+                    </h4>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {group.activities.map((activity) => (
+                        <DoneActivityItem
+                          key={activity.id}
+                          activity={activity}
+                          locale={locale}
+                          units={units}
+                          untitledActivity={untitledActivityLabel}
+                        />
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {hasActivitiesProp &&
+                group.key !== UNDATED_DAY_KEY &&
+                group.events.length > 0 &&
+                group.activities.length === 0 ? (
+                  <div className="mt-2">
+                    <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-200/70">
+                      {noActivityRecordLabel}
+                    </span>
+                  </div>
+                ) : null}
               </article>
             ))}
           </div>

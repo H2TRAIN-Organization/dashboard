@@ -4,10 +4,12 @@ import {
   IntervalsNotConnectedError,
   IntervalsUnavailableError,
   isIntervalsError,
+  type IntervalsActivityIntervals,
   type IntervalsAthleteRecord,
   type IntervalsCredential,
   type IntervalsGearItem,
   type IntervalsOverview,
+  type IntervalsRecordItem,
   type StoredIntervalsConnection,
 } from "@/server/domain/intervals";
 import type { ActiveActor } from "@/server/domain/user";
@@ -64,6 +66,10 @@ export interface IntervalsUseCases {
     actor: ActiveActor,
     options?: { readonly athleteId?: string | null },
   ): Promise<IntervalsOverview>;
+  getActivityIntervals(
+    actor: ActiveActor,
+    activityId: string,
+  ): Promise<IntervalsActivityIntervals>;
 }
 
 const WINDOW_DAYS = 90;
@@ -199,6 +205,215 @@ function filterPlannedEvents(
   });
 }
 
+const RECORDS_MAX_ACTIVITIES = 5;
+const POWER_CURVE_TARGETS = [
+  { secs: 300, label: "5 min" },
+  { secs: 1200, label: "20 min" },
+] as const;
+
+function finiteNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function nonEmptyText(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0
+    ? value.trim()
+    : null;
+}
+
+function formatRecordDuration(totalSeconds: number): string {
+  const seconds = Math.max(0, Math.round(totalSeconds));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  const mm = hours > 0 ? String(minutes).padStart(2, "0") : String(minutes);
+  const ss = String(rest).padStart(2, "0");
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+interface RecentActivityForRecords {
+  readonly id: string;
+  readonly name: string | null;
+  readonly type: string | null;
+  readonly start: string | null;
+}
+
+/**
+ * Actividades recientes (más nuevas primero) que declaran el stream
+ * `distance`: son las únicas a las que se pide best-efforts. Acotado a 5.
+ */
+function activitiesWithDistanceStream(
+  activities: readonly unknown[],
+): RecentActivityForRecords[] {
+  const selected: RecentActivityForRecords[] = [];
+  for (const raw of activities) {
+    if (!isRecord(raw)) {
+      continue;
+    }
+    const idValue = raw.id;
+    const id =
+      typeof idValue === "string" && idValue.trim().length > 0
+        ? idValue.trim()
+        : typeof idValue === "number" && Number.isFinite(idValue)
+          ? String(idValue)
+          : null;
+    if (id === null) {
+      continue;
+    }
+    const streamTypes = raw.stream_types;
+    if (
+      !Array.isArray(streamTypes) ||
+      !streamTypes.some((stream) => stream === "distance")
+    ) {
+      continue;
+    }
+    selected.push({
+      id,
+      name: nonEmptyText(raw.name),
+      type: nonEmptyText(raw.type),
+      start:
+        nonEmptyText(raw.start_date_local) ?? nonEmptyText(raw.start_date),
+    });
+  }
+  selected.sort((a, b) => {
+    const aTime = a.start === null ? Number.NaN : Date.parse(a.start);
+    const bTime = b.start === null ? Number.NaN : Date.parse(b.start);
+    const aValue = Number.isNaN(aTime) ? Number.NEGATIVE_INFINITY : aTime;
+    const bValue = Number.isNaN(bTime) ? Number.NEGATIVE_INFINITY : bTime;
+    return bValue !== aValue ? bValue - aValue : a.id.localeCompare(b.id);
+  });
+  return selected.slice(0, RECORDS_MAX_ACTIVITIES);
+}
+
+/**
+ * Record desde best-efforts por distancia: solo cuando el esfuerzo trae
+ * `duration` legible (en la sonda T9 venía null, así que entonces se omite
+ * el item en vez de inventar un tiempo). El mejor es el de menor duración.
+ */
+function bestEffortRecord(
+  activity: RecentActivityForRecords,
+  efforts: readonly Readonly<Record<string, unknown>>[],
+): IntervalsRecordItem | null {
+  let best: { duration: number; distance: number | null } | null = null;
+  for (const effort of efforts) {
+    const duration = finiteNumber(effort.duration);
+    if (duration === null || duration <= 0) {
+      continue;
+    }
+    if (best === null || duration < best.duration) {
+      best = { duration, distance: finiteNumber(effort.distance) };
+    }
+  }
+  if (best === null) {
+    return null;
+  }
+  const detailParts: string[] = [];
+  if (activity.name !== null) {
+    detailParts.push(activity.name.slice(0, 80));
+  }
+  if (best.distance !== null && best.distance > 0) {
+    detailParts.push(`${Math.round(best.distance)} m`);
+  }
+  return {
+    label: "Mejor esfuerzo por distancia",
+    value: formatRecordDuration(best.duration),
+    ...(detailParts.length > 0 ? { detail: detailParts.join(" · ") } : {}),
+    ...(activity.type !== null ? { sport: activity.type } : {}),
+  };
+}
+
+/**
+ * Record resumen de una curva de potencia de Ride: busca 300 s y 1200 s en
+ * `secs` y lee el mismo índice en `watts` (o `values`). Sin coincidencia
+ * exacta o sin alineación de arrays, la curva se omite (nada interpolado).
+ */
+function powerCurveRecord(payload: unknown): IntervalsRecordItem | null {
+  if (!isRecord(payload) || !Array.isArray(payload.list)) {
+    return null;
+  }
+  for (const rawCurve of payload.list) {
+    if (!isRecord(rawCurve)) {
+      continue;
+    }
+    const secs = rawCurve.secs;
+    const values = Array.isArray(rawCurve.watts)
+      ? rawCurve.watts
+      : rawCurve.values;
+    if (
+      !Array.isArray(secs) ||
+      !Array.isArray(values) ||
+      secs.length === 0 ||
+      secs.length !== values.length
+    ) {
+      continue;
+    }
+    const parts: string[] = [];
+    for (const target of POWER_CURVE_TARGETS) {
+      const index = secs.indexOf(target.secs);
+      if (index < 0) {
+        continue;
+      }
+      const watts = finiteNumber(values[index]);
+      if (watts !== null && watts > 0) {
+        parts.push(`${target.label}: ${Math.round(watts)} W`);
+      }
+    }
+    if (parts.length === 0) {
+      continue;
+    }
+    const start = nonEmptyText(rawCurve.start_date_local)?.slice(0, 10);
+    const end = nonEmptyText(rawCurve.end_date_local)?.slice(0, 10);
+    return {
+      label: "Potencia Ride (5/20 min)",
+      value: parts.join(" · "),
+      ...(start !== undefined && end !== undefined
+        ? { detail: `${start} – ${end}` }
+        : {}),
+      sport: "Ride",
+    };
+  }
+  return null;
+}
+
+/**
+ * Records del overview (extras opcionales, nunca 5xx): best-efforts de
+ * distancia de hasta 5 actividades recientes con stream `distance` + resumen
+ * de la curva de potencia de Ride. Cualquier fallo omite su item.
+ */
+async function buildOverviewRecords(
+  gateway: IntervalsGateway,
+  credential: IntervalsCredential,
+  activities: readonly unknown[],
+): Promise<IntervalsRecordItem[]> {
+  try {
+    const selected = activitiesWithDistanceStream(activities);
+    const [powerPayload, ...bestEfforts] = await Promise.all([
+      gateway.fetchAthletePowerCurves(credential).catch(() => null),
+      ...selected.map(async (activity) => {
+        try {
+          const efforts = await gateway.fetchActivityBestEfforts(
+            credential,
+            activity.id,
+          );
+          return efforts === null ? null : bestEffortRecord(activity, efforts);
+        } catch {
+          return null;
+        }
+      }),
+    ]);
+    const records = bestEfforts.filter(
+      (record): record is IntervalsRecordItem => record !== null,
+    );
+    const power = powerCurveRecord(powerPayload);
+    if (power !== null) {
+      records.push(power);
+    }
+    return records;
+  } catch {
+    return [];
+  }
+}
+
 function credentialFromPlaintext(plaintext: string): IntervalsCredential {
   let parsed: unknown;
   try {
@@ -244,7 +459,7 @@ export function createIntervalsUseCases(
     return credentialFromPlaintext(plaintext);
   }
 
-  async function resolveOverviewCredential(
+  async function resolveIntervalsCredential(
     actor: ActiveActor,
     requestedAthleteId: string | null,
   ): Promise<{
@@ -360,7 +575,7 @@ export function createIntervalsUseCases(
           ? options.athleteId.trim()
           : null;
       const { credential, source } =
-        await resolveOverviewCredential(actor, requested);
+        await resolveIntervalsCredential(actor, requested);
 
       const today = now();
       const oldest = toChannelDate(addUtcDays(today, -WINDOW_DAYS));
@@ -382,6 +597,14 @@ export function createIntervalsUseCases(
 
       const athlete = redactAthlete(athleteRaw);
 
+      // Records opcionales (best-efforts + power curve): cualquier fallo
+      // se degrada a records sin ese item, nunca a un error del overview.
+      const records = await buildOverviewRecords(
+        deps.gateway,
+        credential,
+        activities,
+      );
+
       return {
         athlete,
         wellness,
@@ -389,10 +612,29 @@ export function createIntervalsUseCases(
         plannedEvents: filterPlannedEvents(eventsRaw, threshold),
         extras: {
           gear: mergeGear(gearFromAthlete(athlete), gearRaw),
-          records: [],
+          records,
           routes: [],
         },
         source,
+      };
+    },
+
+    async getActivityIntervals(actor, activityId) {
+      const id = typeof activityId === "string" ? activityId.trim() : "";
+      if (id.length === 0 || /\s/.test(id)) {
+        throw new IntervalsInvalidRequestError("activityId es obligatorio");
+      }
+      // Misma resolución que el overview sin atleta pedido: fila del
+      // usuario; env-demo solo para admin; sin conexión -> 409.
+      const { credential } = await resolveIntervalsCredential(actor, null);
+      const result = await deps.gateway.fetchActivityIntervals(credential, id);
+      // Passthrough redactado: fuera claves sensibles (apiKey jamás viaja).
+      const intervals = redactValue(result.intervals);
+      const groups = redactValue(result.groups);
+      return {
+        activityId: result.activityId,
+        intervals: Array.isArray(intervals) ? intervals : [],
+        groups: Array.isArray(groups) ? groups : [],
       };
     },
   };

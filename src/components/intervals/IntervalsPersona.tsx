@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import type { ComponentType } from 'react'
 import {
   Activity,
@@ -684,7 +684,7 @@ interface PersonaKpi {
 
 type PageEntry =
   | { type: 'group'; group: string }
-  | { type: 'field'; row: IntervalsFieldRow; group: string }
+  | { type: 'field'; row: IntervalsFieldRow; group: string; fieldIndex: number }
 
 export function IntervalsPersona({ athlete, allFields, labels, units }: IntervalsPersonaProps) {
   const [query, setQuery] = useState('')
@@ -695,6 +695,8 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
   // muestran cuando el usuario los despliega.
   const [sportSettingsOpen, setSportSettingsOpen] = useState(false)
   const [allFieldsOpen, setAllFieldsOpen] = useState(false)
+  // Índice global (en `filteredFields`) de la única fila de campo expandida.
+  const [expandedFieldIndex, setExpandedFieldIndex] = useState<number | null>(null)
 
   const personaLabel = labels?.persona || 'Persona'
   const allFieldsLabel = labels?.allFields || 'Todos los campos'
@@ -704,6 +706,8 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
   const fieldLabel = labels?.field || 'Clave'
   const groupLabel = labels?.group || 'Grupo'
   const valueLabel = labels?.value || 'Valor'
+  const viewFieldDetailsLabel = labels?.viewDetails || 'Ver detalle'
+  const hideFieldDetailsLabel = labels?.hideDetails || 'Ocultar detalle'
 
   const personaLabels = useMemo<IntervalsPersonaLabels>(
     () => ({
@@ -842,14 +846,19 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
   // Cabeceras de grupo dentro de la página visible, en orden de aparición.
   const pageEntries: PageEntry[] = []
   let lastGroup: string | null = null
-  for (const row of pageRows) {
+  pageRows.forEach((row, rowIndex) => {
     const group = row.group?.trim() ? row.group : personaLabels.noGroup
     if (group !== lastGroup) {
       pageEntries.push({ type: 'group', group })
       lastGroup = group
     }
-    pageEntries.push({ type: 'field', row, group })
-  }
+    pageEntries.push({
+      type: 'field',
+      row,
+      group,
+      fieldIndex: effectivePage * pageSize + rowIndex,
+    })
+  })
 
   // Solo se reenvían las etiquetas definidas: un `undefined` explícito
   // sobrescribiría los defaults en español de Pagination al hacer spread.
@@ -1040,7 +1049,10 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
       <section aria-label={allFieldsLabel} className={`${CARD_CLASS} p-5 sm:p-6`}>
         <button
           type="button"
-          onClick={() => setAllFieldsOpen((open) => !open)}
+          onClick={() => {
+            setAllFieldsOpen((open) => !open)
+            setExpandedFieldIndex(null)
+          }}
           aria-expanded={allFieldsOpen}
           className="flex w-full flex-wrap items-center justify-between gap-2 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
         >
@@ -1070,6 +1082,7 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
             onChange={(event) => {
               setQuery(event.target.value)
               setPage(0)
+              setExpandedFieldIndex(null)
             }}
             placeholder={searchFieldsLabel}
             aria-label={searchFieldsLabel}
@@ -1084,48 +1097,142 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
         ) : pageRows.length === 0 ? (
           <p className="py-8 text-center text-sm text-gray-500">{noResultsLabel}</p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full min-w-[560px] text-left text-sm">
+          <div className="mt-4">
+            <table className="w-full table-fixed text-left text-sm">
+              <colgroup>
+                <col className="w-[30%]" />
+                <col className="w-[20%]" />
+                <col className="w-[50%]" />
+              </colgroup>
               <thead>
                 <tr className="border-b border-gray-200 text-xs tracking-wide text-gray-500 uppercase">
-                  <th scope="col" className="px-3 py-2.5 font-semibold">
+                  <th scope="col" className="truncate px-3 py-2.5 font-semibold">
                     {fieldLabel}
                   </th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">
+                  <th scope="col" className="truncate px-3 py-2.5 font-semibold">
                     {groupLabel}
                   </th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">
+                  <th scope="col" className="truncate px-3 py-2.5 font-semibold">
                     {valueLabel}
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {pageEntries.map((entry) =>
-                  entry.type === 'group' ? (
-                    <tr key={`group-${entry.group}`} className="bg-blue-50/60">
-                      <th
-                        scope="colgroup"
-                        colSpan={3}
-                        className="px-3 py-2 text-xs font-semibold tracking-wide text-blue-900 uppercase"
+                {pageEntries.map((entry) => {
+                  if (entry.type === 'group') {
+                    return (
+                      <tr key={`group-${entry.group}`} className="bg-blue-50/60">
+                        <th
+                          scope="colgroup"
+                          colSpan={3}
+                          className="px-3 py-2 text-xs font-semibold tracking-wide text-blue-900 uppercase"
+                        >
+                          <span className="block truncate" title={entry.group}>
+                            {entry.group}
+                          </span>
+                        </th>
+                      </tr>
+                    )
+                  }
+
+                  const keyText = entry.row.key?.trim() ? entry.row.key : EMPTY_VALUE
+                  const valueText = formatRawValue(entry.row.value, personaLabels)
+                  const isExpanded = expandedFieldIndex === entry.fieldIndex
+                  const detailId = `intervals-field-detail-${entry.fieldIndex}`
+                  const toggleLabel = isExpanded
+                    ? hideFieldDetailsLabel
+                    : viewFieldDetailsLabel
+                  const toggleField = () =>
+                    setExpandedFieldIndex((current) =>
+                      current === entry.fieldIndex ? null : entry.fieldIndex,
+                    )
+
+                  return (
+                    <Fragment key={`${entry.fieldIndex}-${entry.row.key ?? ''}`}>
+                      <tr
+                        onClick={toggleField}
+                        className={`cursor-pointer border-b border-gray-100 last:border-0 hover:bg-gray-50 ${isExpanded ? 'bg-blue-50/50' : ''}`}
                       >
-                        {entry.group}
-                      </th>
-                    </tr>
-                  ) : (
-                    <tr
-                      key={entry.row.key ?? `field-${entry.group}`}
-                      className="border-b border-gray-100 last:border-0 hover:bg-gray-50"
-                    >
-                      <td className="px-3 py-2.5 font-mono text-xs break-all text-gray-900">
-                        {entry.row.key?.trim() ? entry.row.key : EMPTY_VALUE}
-                      </td>
-                      <td className="px-3 py-2.5 text-gray-600">{entry.group}</td>
-                      <td className="px-3 py-2.5 break-words text-gray-700">
-                        {formatRawValue(entry.row.value, personaLabels)}
-                      </td>
-                    </tr>
-                  ),
-                )}
+                        <td className="max-w-0 overflow-hidden px-3 py-2.5 text-gray-900">
+                          <span
+                            className="block truncate font-mono text-xs"
+                            title={keyText}
+                          >
+                            {keyText}
+                          </span>
+                        </td>
+                        <td className="max-w-0 overflow-hidden px-3 py-2.5 text-gray-600">
+                          <span className="block truncate" title={entry.group}>
+                            {entry.group}
+                          </span>
+                        </td>
+                        <td className="max-w-0 overflow-hidden px-3 py-2.5 text-gray-700">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="min-w-0 flex-1 truncate"
+                              title={valueText}
+                            >
+                              {valueText}
+                            </span>
+                            <button
+                              type="button"
+                              id={`intervals-field-toggle-${entry.fieldIndex}`}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                toggleField()
+                              }}
+                              aria-expanded={isExpanded}
+                              aria-controls={isExpanded ? detailId : undefined}
+                              aria-label={`${toggleLabel}: ${keyText}`}
+                              title={toggleLabel}
+                              className="shrink-0 rounded-full p-1 text-gray-400 transition-colors outline-none hover:bg-gray-100 hover:text-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/60"
+                            >
+                              <ChevronDown
+                                className={`h-4 w-4 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`}
+                                aria-hidden="true"
+                              />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                      {isExpanded ? (
+                        <tr
+                          id={detailId}
+                          className="border-b border-gray-100 bg-blue-50/40"
+                        >
+                          <td colSpan={3} className="px-3 py-3">
+                            <dl className="grid gap-3 sm:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,5fr)]">
+                              <div className="min-w-0">
+                                <dt className="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">
+                                  {fieldLabel}
+                                </dt>
+                                <dd className="mt-0.5 text-sm break-all text-gray-900">
+                                  {keyText}
+                                </dd>
+                              </div>
+                              <div className="min-w-0">
+                                <dt className="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">
+                                  {groupLabel}
+                                </dt>
+                                <dd className="mt-0.5 text-sm break-words text-gray-700">
+                                  {entry.group}
+                                </dd>
+                              </div>
+                              <div className="min-w-0">
+                                <dt className="text-[11px] font-semibold tracking-wide text-gray-500 uppercase">
+                                  {valueLabel}
+                                </dt>
+                                <dd className="mt-0.5 text-sm break-words text-gray-700">
+                                  {valueText}
+                                </dd>
+                              </div>
+                            </dl>
+                          </td>
+                        </tr>
+                      ) : null}
+                    </Fragment>
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -1136,8 +1243,14 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
             page={effectivePage}
             pageSize={pageSize}
             totalItems={filteredFields.length}
-            onPageChange={setPage}
-            onPageSizeChange={setPageSize}
+            onPageChange={(nextPage) => {
+              setPage(nextPage)
+              setExpandedFieldIndex(null)
+            }}
+            onPageSizeChange={(nextPageSize) => {
+              setPageSize(nextPageSize)
+              setExpandedFieldIndex(null)
+            }}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
             labels={paginationLabels}
           />

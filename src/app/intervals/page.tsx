@@ -387,12 +387,11 @@ function IntervalsContent() {
       </div>
 
       {/* Panel de alto fijo e igual para todas las secciones: el scroll es
-          interno y solo crece si se arrastra su esquina inferior derecha
-          (resize nativo del navegador, sin handle falso). Fondo transparente
-          y padding mínimo para no duplicar las tarjetas internas. */}
+          interno. Fondo transparente y padding mínimo para no duplicar las
+          tarjetas internas. */}
       <div
         ref={sectionPanelRef}
-        className="h-[68vh] min-h-[420px] max-h-[900px] w-full max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-gray-200/50 bg-transparent p-2 shadow-sm [resize:both] sm:rounded-3xl sm:p-3"
+        className="h-[68vh] min-h-[420px] max-h-[900px] w-full max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-gray-200/50 bg-transparent p-2 shadow-sm sm:rounded-3xl sm:p-3"
       >
         {section === 'dayByDay' && (
           <IntervalsWellness days={data.wellness} labels={t.intervals} units={units} />
@@ -401,10 +400,10 @@ function IntervalsContent() {
           <IntervalsActivities activities={data.activities} labels={t.intervals} units={units} />
         )}
         {section === 'planning' && (
-          <IntervalsPlan events={data.plannedEvents} labels={t.intervals} />
+          <IntervalsPlan events={data.plannedEvents} activities={data.activities} wellnessDays={data.wellness} labels={t.intervals} units={units} />
         )}
         {section === 'extras' && (
-          <IntervalsExtras extras={data.extras} labels={t.intervals} units={units} />
+          <IntervalsExtras extras={data.extras} activities={data.activities} labels={t.intervals} units={units} />
         )}
       </div>
     </>
