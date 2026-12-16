@@ -14,6 +14,13 @@ import { useRouter } from 'next/navigation'
 import { AlertTriangle, ShieldAlert } from 'lucide-react'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { useSession } from '@/contexts/SessionContext'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { PRIVACY_POLICY_VERSION } from '@/lib/privacy-policy'
 import {
   classifyPrivacyDecisionFailure,
@@ -85,39 +92,35 @@ export default function PrivacyRejection() {
 
   return (
     <>
-      <button
+      <Button
         type="button"
         onClick={openModal}
         aria-haspopup="dialog"
-        className="inline-flex items-center gap-2 rounded-xl border border-red-300 bg-red-600 px-4 py-2 font-semibold text-white shadow-md transition hover:bg-red-700"
+        variant="destructive"
+        size="lg"
+        className="border-red-300"
       >
         <ShieldAlert className="h-4 w-4" aria-hidden="true" />
         {text.rejectButton}
-      </button>
+      </Button>
 
       {confirmOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          role="presentation"
+        <Dialog
+          open={confirmOpen}
+          onOpenChange={(open) => {
+            if (busy) return
+            setFailure(null)
+            setConfirmOpen(open)
+          }}
         >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="privacy-rejection-title"
-            className="relative w-full max-w-lg rounded-2xl border border-gray-200/50 bg-white/95 p-6 shadow-2xl backdrop-blur-xl sm:rounded-3xl sm:p-8"
-          >
+          <DialogContent showClose={false}>
             <div className="mb-4 flex items-start gap-4">
               <div className="rounded-2xl bg-gradient-to-br from-red-600 to-red-700 p-3 shadow-lg">
                 <AlertTriangle className="h-6 w-6 text-white" aria-hidden="true" />
               </div>
-              <h3
-                id="privacy-rejection-title"
-                className="pt-1 text-xl font-bold text-gray-900 sm:text-2xl"
-              >
-                {text.modalTitle}
-              </h3>
+              <DialogTitle className="pt-1">{text.modalTitle}</DialogTitle>
             </div>
-            <p className="text-sm text-gray-700 sm:text-base">{text.modalBody}</p>
+            <DialogDescription>{text.modalBody}</DialogDescription>
 
             {failure !== null && (
               <div
@@ -129,25 +132,28 @@ export default function PrivacyRejection() {
             )}
 
             <div className="mt-6 flex flex-wrap gap-3">
-              <button
+              <Button
                 type="button"
                 onClick={() => void confirmRejection()}
                 disabled={busy}
-                className="rounded-xl bg-red-600 px-4 py-2.5 font-semibold text-white shadow-lg transition hover:bg-red-700 disabled:opacity-50"
+                variant="destructive"
+                size="lg"
               >
                 {text.confirm}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 onClick={() => setConfirmOpen(false)}
                 disabled={busy}
-                className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 font-semibold text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
+                variant="outline"
+                size="lg"
+                className="font-semibold hover:border-gray-300 hover:bg-slate-100"
               >
                 {text.cancel}
-              </button>
+              </Button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </>
   )

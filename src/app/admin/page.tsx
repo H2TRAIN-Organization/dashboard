@@ -5,6 +5,7 @@ import { Database, Shield, Users, TrendingUp, CheckCircle, HeartPulse } from 'lu
 import HybridProtectedRoute from '@/components/HybridProtectedRoute'
 import HybridRoleGuard from '@/components/HybridRoleGuard'
 import HybridNavigation from '@/components/HybridNavigation'
+import { AmbientBackdrop } from '@/components/ui/ambient-backdrop'
 import { adminApi, errorMessage, usersApi } from '@/lib/api-client'
 import { useSession } from '@/contexts/SessionContext'
 import { useLanguage } from '@/contexts/LanguageContext'
@@ -90,12 +91,8 @@ export default function AdminNewPage() {
     <HybridProtectedRoute>
       <HybridRoleGuard requiredRole="admin">
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 relative overflow-hidden" style={{ colorScheme: 'light' }}>
-        {/* Elementos decorativos de fondo */}
-        <div className="absolute inset-0 overflow-hidden">
-          <div className="absolute -top-40 -right-40 w-80 h-80 bg-blue-400 rounded-full mix-blend-multiply filter blur-xl opacity-10 animate-pulse"></div>
-          <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-indigo-400 rounded-full mix-blend-multiply filter blur-xl opacity-10 animate-pulse delay-1000"></div>
-          <div className="absolute top-40 left-1/2 w-80 h-80 bg-purple-400 rounded-full mix-blend-multiply filter blur-xl opacity-10 animate-pulse delay-500"></div>
-        </div>
+        {/* Elementos decorativos de fondo (componente compartido) */}
+        <AmbientBackdrop />
         
         <HybridNavigation title={t.dashboard.administration} showBackButton={true} />
 
@@ -107,20 +104,18 @@ export default function AdminNewPage() {
           )}
           {/* Header con estadísticas generales */}
           <div className="mb-12">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-10">
-              <div className="text-center sm:text-left">
-                <div className="flex items-center justify-center sm:justify-start mb-6">
-                  <div className="p-5 bg-gradient-to-br from-blue-600 to-blue-700 rounded-2xl shadow-lg">
-                    <Shield className="h-12 w-12 text-white" />
-                  </div>
-                  <div className="ml-6">
-                    <h1 className="text-4xl font-bold text-gray-900 mb-2">{t.dashboard.administration}</h1>
-                    <p className="text-gray-600 text-lg">{t.admin.description}</p>
-                  </div>
+            <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+              <div className="flex min-w-0 items-center sm:items-start">
+                <div className="shrink-0 p-4 sm:p-5 bg-gradient-to-br from-blue-600 to-blue-700 rounded-2xl shadow-lg">
+                  <Shield className="h-9 w-9 sm:h-12 sm:w-12 text-white" />
+                </div>
+                <div className="ml-5 sm:ml-6 min-w-0">
+                  <h1 className="text-3xl sm:text-4xl font-bold text-gray-900 mb-2">{t.dashboard.administration}</h1>
+                  <p className="text-gray-600 text-base sm:text-lg max-w-2xl">{t.admin.description}</p>
                 </div>
               </div>
-              
-              <div className="flex flex-wrap gap-4 mt-6 sm:mt-0">
+
+              <div className="flex flex-wrap gap-4 shrink-0">
                 {stats.totalUsers !== null && (
                 <div className="bg-white/80 backdrop-blur-sm border border-gray-200/50 rounded-2xl px-6 py-4 shadow-lg">
                   <div className="flex items-center space-x-3">
@@ -134,7 +129,7 @@ export default function AdminNewPage() {
                   </div>
                 </div>
                 )}
-                
+
                 {stats.totalRecords !== null && (
                 <div className="bg-white/80 backdrop-blur-sm border border-gray-200/50 rounded-2xl px-6 py-4 shadow-lg">
                   <div className="flex items-center space-x-3">
@@ -153,12 +148,13 @@ export default function AdminNewPage() {
           </div>
 
           {/* Funcionalidades de administración */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 mb-12">
+          {/* Funcionalidades de administración: 2 tarjetas, rejilla honesta */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 mb-12">
             {adminFeatures.map((feature, index) => (
               <Link
                 key={index}
                 href={feature.href}
-                className="group relative bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-3xl p-8 overflow-hidden shadow-2xl hover:shadow-3xl transition-all duration-500 transform hover:-translate-y-2 hover:scale-105"
+                className="group relative bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-3xl p-8 overflow-hidden shadow-xl hover:shadow-2xl transition-all duration-300 transform hover:-translate-y-1"
               >
                 <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-blue-600/5"></div>
                 <div className="absolute inset-0 bg-gradient-to-br from-transparent via-transparent to-blue-500/10 opacity-0 group-hover:opacity-100 transition-opacity duration-500"></div>
@@ -205,9 +201,10 @@ export default function AdminNewPage() {
                 </div>
               </div>
               <div className="flex items-center space-x-2">
-                <div className={`w-3 h-3 rounded-full animate-pulse ${statsError ? 'bg-gray-400' : 'bg-green-500'}`}></div>
-                <span className={`font-semibold ${statsError ? 'text-gray-500' : 'text-green-600'}`}>
-                  {statsError ? notAvailable : t.admin.operational}
+                {/* Indicador honesto: verde solo con datos cargados; gris mientras. */}
+                <div className={`w-3 h-3 rounded-full ${statsError ? 'bg-gray-400' : stats.totalRecords !== null ? 'bg-green-500 animate-pulse' : 'bg-gray-300 animate-pulse'}`}></div>
+                <span className={`font-semibold ${statsError || stats.totalRecords === null ? 'text-gray-500' : 'text-green-600'}`}>
+                  {statsError ? notAvailable : stats.totalRecords !== null ? t.admin.operational : '—'}
                 </span>
               </div>
             </div>

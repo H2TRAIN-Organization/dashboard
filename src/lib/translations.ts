@@ -393,6 +393,8 @@ export interface Translations {
     mealEvolution: string
     exerciseEvolution: string
     moodEvolution: string
+    periodEvolution: string
+    periodDuration: string
     insulinCorrelation: string
     injections: string
     insulinType: string
@@ -457,13 +459,32 @@ export interface Translations {
     numberOfSessions: string
     showsMoodRecords: string
     numberOfMoodRecords: string
+    periodStarts: string
+    periodDays: string
+    showsPeriodStarts: string
+    showsPeriodDuration: string
     foodTypes: string
     dates: string
     quantity: string
     mealType: string
     exerciseType: string
   }
-  
+
+  // Expansión y filtros con alcance de un solo gráfico (MT69)
+  chart: {
+    expand: string
+    close: string
+    ownFilterLabel: string
+    ownFilterNone: string
+    ownFilterActive: string
+    clearOwnFilter: string
+    last14Days: string
+    lastNDays: string
+    top3Types: string
+    top5Types: string
+    allCategories: string
+  }
+
   // Overview
   overview: {
     title: string
@@ -1166,6 +1187,8 @@ export const translations: Record<Language, Translations> = {
       mealEvolution: 'Evolución de Registros de Comidas',
       exerciseEvolution: 'Evolución de Registros de Ejercicio',
       moodEvolution: 'Evolución de Registros de Estado de Ánimo',
+      periodEvolution: 'Inicios de Periodo por Fecha',
+      periodDuration: 'Duración de cada Periodo',
       insulinCorrelation: 'Correlación Insulina vs Carbohidratos',
       injections: 'inyecciones',
       insulinType: 'Tipo de Insulina',
@@ -1233,11 +1256,30 @@ export const translations: Record<Language, Translations> = {
       numberOfSessions: 'Número de Sesiones',
       showsMoodRecords: 'Muestra cuántos registros de estado de ánimo se hicieron cada día.',
       numberOfMoodRecords: 'Número de Registros',
+      periodStarts: 'Inicios de periodo',
+      periodDays: 'días',
+      showsPeriodStarts: 'Muestra cuántos periodos comenzaron en cada fecha.',
+      showsPeriodDuration: 'Muestra la duración registrada de cada periodo, contando los días de inicio y fin.',
       foodTypes: 'Tipos de Comida',
       dates: 'Fechas',
       quantity: 'Cantidad',
       mealType: 'Tipo de Comida',
       exerciseType: 'Tipo de Ejercicio'
+    },
+
+    // Expansión y filtros con alcance de un solo gráfico (MT69)
+    chart: {
+      expand: 'Expandir gráfico',
+      close: 'Cerrar vista expandida',
+      ownFilterLabel: 'Filtro propio del gráfico',
+      ownFilterNone: 'Sin filtro propio',
+      ownFilterActive: 'Filtro propio',
+      clearOwnFilter: 'Quitar filtro propio',
+      last14Days: 'Últimos 14 días',
+      lastNDays: 'Últimos {days} días',
+      top3Types: 'Top 3 tipos',
+      top5Types: 'Top 5 tipos',
+      allCategories: 'Todas las categorías'
     },
     overview: {
       title: 'Resumen General del Sistema',
@@ -1927,6 +1969,8 @@ export const translations: Record<Language, Translations> = {
       mealEvolution: 'Meal Records Evolution',
       exerciseEvolution: 'Exercise Records Evolution',
       moodEvolution: 'Mood Records Evolution',
+      periodEvolution: 'Period Starts by Date',
+      periodDuration: 'Duration of Each Period',
       insulinCorrelation: 'Insulin vs Carbohydrates Correlation',
       injections: 'injections',
       insulinType: 'Insulin Type',
@@ -1994,11 +2038,30 @@ export const translations: Record<Language, Translations> = {
       numberOfSessions: 'Number of Sessions',
       showsMoodRecords: 'Shows how many mood records were made each day.',
       numberOfMoodRecords: 'Number of Records',
+      periodStarts: 'Period starts',
+      periodDays: 'days',
+      showsPeriodStarts: 'Shows how many periods started on each date.',
+      showsPeriodDuration: 'Shows the recorded duration of each period, counting both the start and end days.',
       foodTypes: 'Food Types',
       dates: 'Dates',
       quantity: 'Quantity',
       mealType: 'Meal Type',
       exerciseType: 'Exercise Type'
+    },
+
+    // Chart expansion and per-chart scoped filters (MT69)
+    chart: {
+      expand: 'Expand chart',
+      close: 'Close expanded view',
+      ownFilterLabel: 'Chart-scoped filter',
+      ownFilterNone: 'No chart filter',
+      ownFilterActive: 'Chart filter',
+      clearOwnFilter: 'Clear chart filter',
+      last14Days: 'Last 14 days',
+      lastNDays: 'Last {days} days',
+      top3Types: 'Top 3 types',
+      top5Types: 'Top 5 types',
+      allCategories: 'All categories'
     },
     overview: {
       title: 'System Overview',

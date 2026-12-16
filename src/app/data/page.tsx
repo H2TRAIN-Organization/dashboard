@@ -8,6 +8,9 @@ import { formatEuropeanDate } from '@/lib/date-format'
 import { Download, Activity, Calendar, Filter, Clock, Pill, Utensils, Dumbbell, CalendarDays, Smile, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronFirst, ChevronLast, Database, Trash2, type LucideIcon } from 'lucide-react'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import Navigation from '@/components/Navigation'
+import { Button } from '@/components/ui/button'
+import { Select } from '@/components/ui/select'
+import { AmbientBackdrop } from '@/components/ui/ambient-backdrop'
 import CalendarDatePicker from '@/components/calendar/CalendarDatePicker'
 import { formatDateValue } from '@/components/calendar/calendar-utils'
 import { useSession } from '@/contexts/SessionContext'
@@ -464,63 +467,71 @@ export default function DataPage() {
               >
                 {t.dashboard.rowsPerPage}
               </label>
-              <select
+              <Select
                 id={`records-page-size-${pageKey}`}
                 value={recordsPageSize}
                 onChange={(event) =>
                   changeRecordsPageSize(Number(event.target.value))
                 }
-                className="rounded-lg border border-gray-300 bg-white px-2 py-1.5 text-sm text-gray-900 focus:ring-2 focus:ring-blue-500"
+                className="w-auto py-1.5 pr-8 pl-2 text-sm"
               >
                 {RECORDS_PAGE_SIZES.map((size) => (
                   <option key={size} value={size}>
                     {size}
                   </option>
                 ))}
-              </select>
-              <button
+              </Select>
+              <Button
                 type="button"
                 onClick={() => goToRecordPage(pageKey, 1)}
                 disabled={currentPage <= 1}
                 aria-label={t.common.firstPage}
                 title={t.common.firstPage}
-                className="rounded-lg border border-gray-300 bg-white p-2 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+                variant="outline"
+                size="icon-sm"
+                className="disabled:opacity-40"
               >
                 <ChevronFirst className="h-4 w-4" />
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 onClick={() => goToRecordPage(pageKey, currentPage - 1)}
                 disabled={currentPage <= 1}
                 aria-label={t.common.previous}
                 title={t.common.previous}
-                className="rounded-lg border border-gray-300 bg-white p-2 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+                variant="outline"
+                size="icon-sm"
+                className="disabled:opacity-40"
               >
                 <ChevronLeft className="h-4 w-4" />
-              </button>
+              </Button>
               <span className="min-w-[56px] text-center text-sm font-semibold text-gray-800">
                 {currentPage} / {totalPages}
               </span>
-              <button
+              <Button
                 type="button"
                 onClick={() => goToRecordPage(pageKey, currentPage + 1)}
                 disabled={currentPage >= totalPages}
                 aria-label={t.common.next}
                 title={t.common.next}
-                className="rounded-lg border border-gray-300 bg-white p-2 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+                variant="outline"
+                size="icon-sm"
+                className="disabled:opacity-40"
               >
                 <ChevronRight className="h-4 w-4" />
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
                 onClick={() => goToRecordPage(pageKey, totalPages)}
                 disabled={currentPage >= totalPages}
                 aria-label={t.common.lastPage}
                 title={t.common.lastPage}
-                className="rounded-lg border border-gray-300 bg-white p-2 text-gray-700 hover:bg-gray-50 disabled:opacity-40"
+                variant="outline"
+                size="icon-sm"
+                className="disabled:opacity-40"
               >
                 <ChevronLast className="h-4 w-4" />
-              </button>
+              </Button>
             </div>
           </div>
         )}
@@ -531,30 +542,26 @@ export default function DataPage() {
   return (
     <ProtectedRoute>
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 relative overflow-hidden">
-        {/* Elementos decorativos de fondo */}
-        <div className="absolute inset-0 overflow-hidden">
-          <div className="absolute -top-40 -right-40 w-80 h-80 bg-blue-400 rounded-full mix-blend-multiply filter blur-xl opacity-10 animate-pulse"></div>
-          <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-indigo-400 rounded-full mix-blend-multiply filter blur-xl opacity-10 animate-pulse delay-1000"></div>
-          <div className="absolute top-40 left-1/2 w-80 h-80 bg-purple-400 rounded-full mix-blend-multiply filter blur-xl opacity-10 animate-pulse delay-500"></div>
-        </div>
+        {/* Elementos decorativos de fondo (componente compartido) */}
+        <AmbientBackdrop />
         
         <Navigation title={t.dashboard.healthData} showBackButton={true} />
 
         <div className="max-w-7xl mx-auto px-3 sm:px-4 lg:px-6 xl:px-8 py-4 sm:py-6 lg:py-8 xl:py-12 relative z-10">
           {/* Header con estad├¡sticas */}
-          <div className="relative bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-10 mb-6 sm:mb-12 overflow-hidden shadow-2xl">
+          <div className="relative bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 mb-6 sm:mb-10 overflow-hidden shadow-xl">
             <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-blue-600/5"></div>
             <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between mb-6 sm:mb-8 space-y-4 lg:space-y-0">
               <div className="flex flex-col sm:flex-row sm:items-center space-y-4 sm:space-y-0 sm:space-x-6">
                 <div className="flex items-center space-x-4 sm:space-x-6">
-                  <div className="p-3 sm:p-5 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl sm:rounded-2xl shadow-lg">
-                    <Database className="h-8 w-8 sm:h-12 sm:w-12 text-white" />
+                  <div className="p-3 sm:p-4 bg-gradient-to-br from-blue-600 to-blue-700 rounded-xl sm:rounded-2xl shadow-lg">
+                    <Database className="h-7 w-7 sm:h-9 sm:w-9 text-white" />
                   </div>
                   <div>
-                    <h2 className="text-2xl sm:text-3xl lg:text-4xl xl:text-5xl font-bold text-gray-900">
+                    <h2 className="text-xl sm:text-2xl lg:text-3xl font-bold text-gray-900">
                       {t.dashboard.healthData}
                     </h2>
-                    <p className="text-gray-600 text-sm sm:text-base lg:text-xl font-light max-w-xl lg:pr-6">{t.dashboard.healthDataDescription}</p>
+                    <p className="text-gray-600 text-sm sm:text-base lg:text-lg font-light max-w-xl lg:pr-6">{t.dashboard.healthDataDescription}</p>
                   </div>
                 </div>
               </div>
@@ -565,13 +572,15 @@ export default function DataPage() {
                     {stats.totalRecords} {t.dashboard.totalRecords}
                   </span>
                 </div>
-                <button
+                <Button
                   onClick={exportData}
-                  className="flex items-center space-x-2 sm:space-x-3 bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-600 hover:from-blue-700 hover:via-blue-800 hover:to-indigo-700 text-white px-4 sm:px-6 py-2 sm:py-3 rounded-xl transition-all duration-300 transform hover:-translate-y-0.5 shadow-lg hover:shadow-xl"
+                  variant="primary"
+                  size="lg"
+                  className="gap-0 space-x-2 sm:space-x-3 duration-300 hover:-translate-y-0.5"
                 >
                   <Download className="h-4 w-4 sm:h-5 sm:w-5" />
                   <span className="font-semibold text-sm sm:text-lg">{t.dashboard.exportCSV}</span>
-                </button>
+                </Button>
               </div>
             </div>
           </div>
@@ -579,13 +588,15 @@ export default function DataPage() {
           {errorText && (
             <div className="mb-6 flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-700 sm:flex-row sm:items-center sm:justify-between">
               <span role="alert">{errorText}</span>
-              <button
+              <Button
                 type="button"
                 onClick={() => void fetchData()}
-                className="self-start rounded-lg bg-red-600 px-3 py-1.5 text-white hover:bg-red-700"
+                variant="destructive"
+                size="sm"
+                className="self-start text-sm"
               >
                 {t.common.retry}
-              </button>
+              </Button>
             </div>
           )}
 
@@ -625,13 +636,14 @@ export default function DataPage() {
                   </div>
                   <h2 className="text-lg sm:text-xl font-bold text-blue-900">{t.dashboard.dataFilters}</h2>
                 </div>
-                <button
+                <Button
                   onClick={clearFilters}
-                  className="px-3 sm:px-4 py-2 text-xs sm:text-sm bg-gradient-to-r from-blue-500 to-blue-600 text-white rounded-lg hover:from-blue-400 hover:to-blue-500 transition-all duration-300 transform hover:scale-105 flex items-center"
+                  variant="default"
+                  className="gap-0 text-xs sm:text-sm duration-300 hover:scale-105"
                 >
                   <Trash2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
                   {t.dashboard.clearFilters}
-                </button>
+                </Button>
               </div>
               
               <div className={`grid grid-cols-1 gap-4 sm:gap-6 ${isIndividualUser ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2 lg:grid-cols-4'}`}>
@@ -652,16 +664,11 @@ export default function DataPage() {
                     <Activity className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
                     {t.dashboard.dataType}
                   </label>
-                  <select
+                  <Select
+                    variant="accent"
                     value={selectedDataType}
                     onChange={(e) => setSelectedDataType(e.target.value)}
-                    className="w-full bg-white border-2 border-blue-200 rounded-lg sm:rounded-xl px-3 sm:px-4 py-2 sm:py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-blue-900 shadow-lg hover:border-blue-300 transition-all duration-300 cursor-pointer appearance-none bg-gradient-to-r from-blue-50 to-indigo-50 text-sm sm:text-base"
-                    style={{
-                      backgroundImage: `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3e%3c/svg%3e")`,
-                      backgroundPosition: 'right 8px center',
-                      backgroundRepeat: 'no-repeat',
-                      backgroundSize: '12px'
-                    }}
+                    aria-label={t.dashboard.dataType}
                   >
                     <option value="all" className="bg-white text-blue-900 py-2">{t.dashboard.allTypes}</option>
                     <option value="insulin" className="bg-white text-blue-900">{t.dashboard.insulin}</option>
@@ -669,7 +676,7 @@ export default function DataPage() {
                     <option value="exercise" className="bg-white text-blue-900">{t.dashboard.exercise}</option>
                     <option value="period" className="bg-white text-blue-900">{t.dashboard.periods}</option>
                     <option value="mood" className="bg-white text-blue-900">{t.dashboard.mood}</option>
-                  </select>
+                  </Select>
                 </div>
                 
                 <div>
@@ -677,22 +684,17 @@ export default function DataPage() {
                     <Clock className="h-3 w-3 sm:h-4 sm:w-4 mr-1 sm:mr-2" />
                     {t.dashboard.timeRange}
                   </label>
-                  <select
+                  <Select
+                    variant="accent"
                     value={timeRange}
                     onChange={(e) => setTimeRange(e.target.value)}
-                    className="w-full bg-white border-2 border-blue-200 rounded-lg sm:rounded-xl px-3 sm:px-4 py-2 sm:py-3 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-blue-900 shadow-lg hover:border-blue-300 transition-all duration-300 cursor-pointer appearance-none bg-gradient-to-r from-blue-50 to-indigo-50 text-sm sm:text-base"
-                    style={{
-                      backgroundImage: `url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3e%3cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3e%3c/svg%3e")`,
-                      backgroundPosition: 'right 8px center',
-                      backgroundRepeat: 'no-repeat',
-                      backgroundSize: '12px'
-                    }}
+                    aria-label={t.dashboard.timeRange}
                   >
                     <option value="all" className="bg-white text-blue-900 py-2">{t.dashboard.allTime}</option>
                     <option value="7d" className="bg-white text-blue-900">{t.data.last7Days}</option>
                     <option value="30d" className="bg-white text-blue-900">{t.data.last30Days}</option>
                     <option value="90d" className="bg-white text-blue-900">{t.data.last90Days}</option>
-                  </select>
+                  </Select>
                 </div>
                 
                 <div>
@@ -776,19 +778,21 @@ export default function DataPage() {
                             </p>
                           </div>
                           {!isIndividualUser && (
-                            <button
+                            <Button
                               type="button"
                               onClick={() => toggleUserExpansion(group.user.UserID)}
                               aria-expanded={isExpanded}
                               title={isExpanded ? t.dashboard.showLess : t.dashboard.viewAll}
-                              className="p-2 sm:p-3 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg sm:rounded-xl hover:from-blue-400 hover:to-blue-500 transition-all duration-300 transform hover:scale-105 flex-shrink-0"
+                              variant="default"
+                              size="icon"
+                              className="duration-300 hover:scale-105"
                             >
                               {isExpanded ? (
                                 <ChevronUp className="h-4 w-4 sm:h-5 sm:w-5 text-white" />
                               ) : (
                                 <ChevronDown className="h-4 w-4 sm:h-5 sm:w-5 text-white" />
                               )}
-                            </button>
+                            </Button>
                           )}
                         </div>
                       </div>

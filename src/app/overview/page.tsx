@@ -8,12 +8,34 @@ import { formatEuropeanDate, formatEuropeanShortDay } from '@/lib/date-format'
 import { Users, Activity, TrendingUp, AlertTriangle, Pill, Utensils, Dumbbell, CalendarDays, Smile, Clock, BarChart3, PieChart as PieChartIcon, LineChart as LineChartIcon, Database, Target } from 'lucide-react'
 import { XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell, AreaChart, Area } from 'recharts'
 import PieSliceLabel from '@/components/analytics/PieSliceLabel'
+import {
+  ChartExpandButton,
+  ChartExpandOverlay,
+  useChartExpand,
+} from '@/components/analytics/chart-expand'
+import { Select } from '@/components/ui/select'
+import {
+  CHART_AXIS_LINE_STYLE,
+  CHART_GRID_DASH,
+  CHART_GRID_STROKE,
+  CHART_PRIMARY_COLOR,
+  CHART_TICK_LINE_STYLE,
+  CHART_TICK_STYLE,
+  CHART_TOOLTIP_CONTENT_STYLE,
+  CHART_TOOLTIP_ITEM_STYLE,
+  CHART_TOOLTIP_LABEL_STYLE,
+  seriesColor,
+} from '@/components/analytics/chart-theme'
+import { LoadingState } from '@/components/ui/loading-state'
+import { AmbientBackdrop } from '@/components/ui/ambient-backdrop'
 import HybridProtectedRoute from '@/components/HybridProtectedRoute'
 import HybridNavigation from '@/components/HybridNavigation'
 import { useSession } from '@/contexts/SessionContext'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { hasAnyRecords } from '@/components/dashboard-shell/metrics'
 import { finiteAverage, latestValidDate } from '@/lib/number-stats'
+import { countByDate, dailyChartRows } from '@/lib/chart-grouping'
+import { healthRecordTimestamp, lastDaysRange, recordsWithinRange } from '@/lib/chart-scoped-filter'
 
 interface ActivityRecord {
   date_time?: string
@@ -44,6 +66,15 @@ export default function OverviewPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [now] = useState(() => Date.now())
+  // MT69: filtros propios de los dos gráficos del resumen; nunca tocan el
+  // resto de la página y solo estrechan lo ya cargado.
+  const [distributionTop, setDistributionTop] = useState<number | 'all'>('all')
+  const [activityDays, setActivityDays] = useState<number | null>(null)
+  const [periodChartDays, setPeriodChartDays] = useState<number | null>(null)
+  const { open: distributionOpen, expand: expandDistribution, collapse: collapseDistribution } = useChartExpand()
+  const { open: activityOpen, expand: expandActivity, collapse: collapseActivity } = useChartExpand()
+  const { open: periodChartOpen, expand: expandPeriodChart, collapse: collapsePeriodChart } = useChartExpand()
+  const locale = language === 'en' ? 'en-US' : 'es-ES'
 
   const currentRole = session?.user.role ?? null
   const currentUsername = session?.user.username ?? null
@@ -222,17 +253,33 @@ export default function OverviewPage() {
     })
   }
 
-  // Datos para gráficos
+  // Datos para gráficos: colores de la paleta compartida (chart-theme), no hex sueltos.
   const dataByType = [
-    { name: t.overview.insulin, value: systemStats.totalInsulin, color: '#3B82F6' },
-    { name: t.overview.meals, value: systemStats.totalFood, color: '#10B981' },
-    { name: t.overview.exercise, value: systemStats.totalExercise, color: '#F59E0B' },
-    { name: t.overview.periods, value: systemStats.totalPeriods, color: '#8B5CF6' },
-    { name: t.overview.mood, value: systemStats.totalMood, color: '#EC4899' }
+    { name: t.overview.insulin, value: systemStats.totalInsulin, color: seriesColor(0) },
+    { name: t.overview.meals, value: systemStats.totalFood, color: seriesColor(1) },
+    { name: t.overview.exercise, value: systemStats.totalExercise, color: seriesColor(2) },
+    { name: t.overview.periods, value: systemStats.totalPeriods, color: seriesColor(4) },
+    { name: t.overview.mood, value: systemStats.totalMood, color: seriesColor(5) }
   ].filter((entry) => entry.value > 0)
 
-  // Actividad por día (últimos 7 días)
-  const activityByDay = Array.from({ length: 7 }, (_, i) => {
+  /** Pie tras aplicar SU Top-N: al estrechar, las categorías se ordenan por valor. */
+  const distributionData =
+    distributionTop === 'all'
+      ? dataByType
+      : [...dataByType].sort((a, b) => b.value - a.value).slice(0, distributionTop)
+
+  const periodRange = periodChartDays === null ? null : lastDaysRange(periodChartDays, now)
+  const periodChartRecords = recordsWithinRange(periodData, periodRange, healthRecordTimestamp)
+  const periodStartsByDate = dailyChartRows(
+    countByDate(
+      periodChartRecords,
+      (record) => new Date(record.startDate).getTime(),
+      (ms) => formatEuropeanShortDay(ms, locale),
+    ),
+  )
+
+  // Actividad por día (últimos 7 días, o los que marque SU filtro propio).
+  const activityByDay = Array.from({ length: activityDays ?? 7 }, (_, i) => {
     const date = new Date()
     date.setDate(date.getDate() - i)
     const dateStr = formatEuropeanShortDay(date, language === 'en' ? 'en-US' : 'es-ES')
@@ -295,12 +342,8 @@ export default function OverviewPage() {
   return (
     <HybridProtectedRoute>
       <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-blue-50 relative overflow-hidden" style={{ colorScheme: 'light' }}>
-        {/* Elementos decorativos de fondo */}
-        <div className="absolute top-0 left-0 w-full h-full overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-10 w-72 h-72 bg-blue-200/20 rounded-full blur-3xl animate-pulse"></div>
-          <div className="absolute top-40 right-10 w-96 h-96 bg-indigo-200/20 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '2s' }}></div>
-          <div className="absolute bottom-20 left-1/4 w-80 h-80 bg-purple-200/20 rounded-full blur-3xl animate-pulse" style={{ animationDelay: '4s' }}></div>
-        </div>
+        {/* Elementos decorativos de fondo (componente compartido) */}
+        <AmbientBackdrop />
 
         <HybridNavigation title={t.dashboard.generalSummary} showBackButton={true} />
 
@@ -334,12 +377,7 @@ export default function OverviewPage() {
             </div>
           </div>
 
-          {loading && (
-            <div className="mb-8 flex items-center justify-center rounded-2xl border border-blue-200 bg-white px-6 py-12 shadow-sm">
-              <div className="h-8 w-8 animate-spin rounded-full border-b-2 border-blue-600"></div>
-              <span className="ml-3 text-sm font-medium text-gray-700">{t.common.loading}</span>
-            </div>
-          )}
+          {loading && <LoadingState label={t.common.loading} className="mb-8 max-w-md mx-auto" />}
 
           {showEmpty && (
             <div className="mb-8 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-center shadow-sm">
@@ -511,15 +549,25 @@ export default function OverviewPage() {
 
           {/* Gráficos */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mb-8">
-            {/* Distribución por tipo de dato */}
+            {/* Distribución por tipo de dato (MT69: expandible con Top-N propio) */}
             <div className="relative bg-white border border-gray-200 rounded-2xl p-8 shadow-lg">
               <div className="relative z-10">
-                <h3 className="text-xl font-bold text-blue-600 mb-6 flex items-center">
-                  <div className="p-2 bg-gradient-to-br from-amber-500 to-orange-600 rounded-lg mr-3">
-                    <PieChartIcon className="h-5 w-5 text-white" />
+                <div className="flex items-center justify-between gap-3 mb-6">
+                  <h3 className="text-xl font-bold text-blue-600 flex items-center">
+                    <div className="p-2 bg-gradient-to-br from-amber-500 to-orange-600 rounded-lg mr-3">
+                      <PieChartIcon className="h-5 w-5 text-white" />
+                    </div>
+                    {t.overview.dataDistributionByType}
+                  </h3>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {distributionTop !== 'all' && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700">
+                        {distributionTop === 3 ? t.chart.top3Types : t.chart.top5Types}
+                      </span>
+                    )}
+                    <ChartExpandButton onExpand={expandDistribution} />
                   </div>
-                  {t.overview.dataDistributionByType}
-                </h3>
+                </div>
                 {loading ? (
                   <div className="h-64 flex items-center justify-center">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
@@ -528,73 +576,252 @@ export default function OverviewPage() {
                   <ResponsiveContainer width="100%" height={300}>
                     <PieChart>
                       <Pie
-                        data={dataByType}
+                        data={distributionData}
                         cx="50%"
                         cy="50%"
                         labelLine={false}
                         label={<PieSliceLabel />}
                         outerRadius={80}
-                        fill="#8884d8"
+                        fill={CHART_PRIMARY_COLOR}
                         dataKey="value"
                       >
-                        {dataByType.map((entry, index) => (
+                        {distributionData.map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={entry.color} />
                         ))}
                       </Pie>
-                      <Tooltip 
-                        contentStyle={{
-                          backgroundColor: 'rgba(30, 41, 59, 0.95)',
-                          border: '1px solid rgba(255, 255, 255, 0.2)',
-                          borderRadius: '12px',
-                          color: 'white'
-                        }}
-                        itemStyle={{ color: 'white' }}
-                        labelStyle={{ color: 'white' }}
+                      <Tooltip
+                        contentStyle={{ ...CHART_TOOLTIP_CONTENT_STYLE }}
+                        itemStyle={{ ...CHART_TOOLTIP_ITEM_STYLE }}
+                        labelStyle={{ ...CHART_TOOLTIP_LABEL_STYLE }}
                       />
                     </PieChart>
                   </ResponsiveContainer>
                 )}
               </div>
             </div>
-
-            {/* Actividad por día */}
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-              <h3 className="text-lg font-medium text-black mb-4 flex items-center">
-                <LineChartIcon className="h-5 w-5 text-green-600 mr-2" />
-                {t.overview.activityLast7Days}
-              </h3>
-              {loading ? (
-                <div className="h-64 flex items-center justify-center">
-                  <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-                </div>
-              ) : (
-                <ResponsiveContainer width="100%" height={300}>
-                  <AreaChart data={activityByDay}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" />
-                    <YAxis />
-                    <Tooltip 
-                      contentStyle={{
-                        backgroundColor: 'rgba(30, 41, 59, 0.95)',
-                        border: '1px solid rgba(255, 255, 255, 0.2)',
-                        borderRadius: '12px',
-                        color: 'white'
-                      }}
-                      itemStyle={{ color: 'white' }}
-                      labelStyle={{ color: 'white' }}
+            <ChartExpandOverlay
+              open={distributionOpen}
+              onClose={collapseDistribution}
+              title={t.overview.dataDistributionByType}
+              icon={PieChartIcon}
+              iconGradient="from-amber-500 to-orange-600"
+              scopedFilter={{
+                active: distributionTop !== 'all',
+                summary: distributionTop === 3 ? t.chart.top3Types : distributionTop === 5 ? t.chart.top5Types : undefined,
+                onClear: () => setDistributionTop('all'),
+                node: (
+                  <Select
+                    value={String(distributionTop)}
+                    onChange={(event) =>
+                      setDistributionTop(event.target.value === 'all' ? 'all' : Number(event.target.value))
+                    }
+                    aria-label={t.chart.ownFilterLabel}
+                    className="w-44"
+                  >
+                    <option value="3">{t.chart.top3Types}</option>
+                    <option value="5">{t.chart.top5Types}</option>
+                    <option value="all">{t.chart.allCategories}</option>
+                  </Select>
+                ),
+              }}
+              renderChart={() => (
+                <ResponsiveContainer width="100%" height={520}>
+                  <PieChart>
+                    <Pie
+                      data={distributionData}
+                      cx="50%"
+                      cy="50%"
+                      labelLine={false}
+                      label={<PieSliceLabel />}
+                      outerRadius={150}
+                      fill={CHART_PRIMARY_COLOR}
+                      dataKey="value"
+                    >
+                      {distributionData.map((entry, index) => (
+                        <Cell key={`expanded-cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      contentStyle={{ ...CHART_TOOLTIP_CONTENT_STYLE }}
+                      itemStyle={{ ...CHART_TOOLTIP_ITEM_STYLE }}
+                      labelStyle={{ ...CHART_TOOLTIP_LABEL_STYLE }}
                     />
-                    <Area type="monotone" dataKey="total" name={t.overview.totalRecordsOverview} stroke="#3B82F6" fill="#3B82F6" fillOpacity={0.3} />
+                  </PieChart>
+                </ResponsiveContainer>
+              )}
+            />
+
+            {/* Actividad por día (MT69: expandible con rango propio) */}
+            <div className="rounded-2xl border border-gray-200/50 bg-white p-6 shadow-lg">
+              <div className="relative z-10">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <h3 className="text-lg font-medium text-gray-900 flex items-center">
+                    <LineChartIcon className="h-5 w-5 text-green-600 mr-2" />
+                    {activityDays === null
+                      ? t.overview.activityLast7Days
+                      : t.chart.lastNDays.replace('{days}', String(activityDays))}
+                  </h3>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {activityDays !== null && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700">
+                        {t.chart.lastNDays.replace('{days}', String(activityDays))}
+                      </span>
+                    )}
+                    <ChartExpandButton onExpand={expandActivity} />
+                  </div>
+                </div>
+                {loading ? (
+                  <div className="h-64 flex items-center justify-center">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
+                  </div>
+                ) : (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <AreaChart data={activityByDay}>
+                      <CartesianGrid strokeDasharray={CHART_GRID_DASH} stroke={CHART_GRID_STROKE} />
+                      <XAxis dataKey="date" tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} />
+                      <YAxis tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} allowDecimals={false} />
+                      <Tooltip
+                        contentStyle={{ ...CHART_TOOLTIP_CONTENT_STYLE }}
+                        itemStyle={{ ...CHART_TOOLTIP_ITEM_STYLE }}
+                        labelStyle={{ ...CHART_TOOLTIP_LABEL_STYLE }}
+                      />
+                      <Area type="monotone" dataKey="total" name={t.overview.totalRecordsOverview} stroke={CHART_PRIMARY_COLOR} fill={CHART_PRIMARY_COLOR} fillOpacity={0.3} />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+            </div>
+            <ChartExpandOverlay
+              open={activityOpen}
+              onClose={collapseActivity}
+              title={
+                activityDays === null
+                  ? t.overview.activityLast7Days
+                  : t.chart.lastNDays.replace('{days}', String(activityDays))
+              }
+              icon={LineChartIcon}
+              iconGradient="from-green-500 to-emerald-600"
+              scopedFilter={{
+                active: activityDays !== null,
+                summary: activityDays !== null ? t.chart.lastNDays.replace('{days}', String(activityDays)) : undefined,
+                onClear: () => setActivityDays(null),
+                node: (
+                  <Select
+                    value={activityDays === null ? 'none' : String(activityDays)}
+                    onChange={(event) =>
+                      setActivityDays(event.target.value === 'none' ? null : Number(event.target.value))
+                    }
+                    aria-label={t.chart.ownFilterLabel}
+                    className="w-40"
+                  >
+                    <option value="none">{t.chart.ownFilterNone}</option>
+                    <option value="7">{t.data.last7Days}</option>
+                    <option value="14">{t.chart.last14Days}</option>
+                    <option value="30">{t.data.last30Days}</option>
+                  </Select>
+                ),
+              }}
+              renderChart={() => (
+                <ResponsiveContainer width="100%" height={520}>
+                  <AreaChart data={activityByDay}>
+                    <CartesianGrid strokeDasharray={CHART_GRID_DASH} stroke={CHART_GRID_STROKE} />
+                    <XAxis dataKey="date" tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} />
+                    <YAxis tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} allowDecimals={false} />
+                    <Tooltip
+                      contentStyle={{ ...CHART_TOOLTIP_CONTENT_STYLE }}
+                      itemStyle={{ ...CHART_TOOLTIP_ITEM_STYLE }}
+                      labelStyle={{ ...CHART_TOOLTIP_LABEL_STYLE }}
+                    />
+                    <Area type="monotone" dataKey="total" name={t.overview.totalRecordsOverview} stroke={CHART_PRIMARY_COLOR} fill={CHART_PRIMARY_COLOR} fillOpacity={0.3} />
                   </AreaChart>
                 </ResponsiveContainer>
               )}
-            </div>
+            />
+
+            {periodData.length > 0 && (
+              <>
+                <div className="rounded-2xl border border-gray-200/50 bg-white p-6 shadow-lg">
+                  <div className="relative z-10">
+                    <div className="mb-4 flex items-center justify-between gap-3">
+                      <h3 className="flex items-center text-lg font-medium text-gray-900">
+                        <CalendarDays className="mr-2 h-5 w-5 text-purple-600" />
+                        {t.analytics.periodEvolution}
+                      </h3>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {periodChartDays !== null && (
+                          <span className="inline-flex items-center gap-1.5 rounded-full border border-purple-200 bg-purple-50 px-2.5 py-1 text-[11px] font-semibold text-purple-700">
+                            {t.chart.lastNDays.replace('{days}', String(periodChartDays))}
+                          </span>
+                        )}
+                        <ChartExpandButton onExpand={expandPeriodChart} />
+                      </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height={300}>
+                      <AreaChart data={periodStartsByDate}>
+                        <CartesianGrid strokeDasharray={CHART_GRID_DASH} stroke={CHART_GRID_STROKE} />
+                        <XAxis dataKey="date" tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} />
+                        <YAxis tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} allowDecimals={false} />
+                        <Tooltip
+                          contentStyle={{ ...CHART_TOOLTIP_CONTENT_STYLE }}
+                          itemStyle={{ ...CHART_TOOLTIP_ITEM_STYLE }}
+                          labelStyle={{ ...CHART_TOOLTIP_LABEL_STYLE }}
+                        />
+                        <Area type="monotone" dataKey="count" name={t.analytics.periodStarts} stroke={seriesColor(4)} fill={seriesColor(4)} fillOpacity={0.24} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+                <ChartExpandOverlay
+                  open={periodChartOpen}
+                  onClose={collapsePeriodChart}
+                  title={t.analytics.periodEvolution}
+                  icon={CalendarDays}
+                  iconGradient="from-purple-500 to-violet-600"
+                  scopedFilter={{
+                    active: periodChartDays !== null,
+                    summary: periodChartDays === null ? undefined : t.chart.lastNDays.replace('{days}', String(periodChartDays)),
+                    onClear: () => setPeriodChartDays(null),
+                    node: (
+                      <Select
+                        value={periodChartDays === null ? 'none' : String(periodChartDays)}
+                        onChange={(event) =>
+                          setPeriodChartDays(event.target.value === 'none' ? null : Number(event.target.value))
+                        }
+                        aria-label={t.chart.ownFilterLabel}
+                        className="w-40"
+                      >
+                        <option value="none">{t.chart.ownFilterNone}</option>
+                        <option value="7">{t.data.last7Days}</option>
+                        <option value="14">{t.chart.last14Days}</option>
+                        <option value="30">{t.data.last30Days}</option>
+                      </Select>
+                    ),
+                  }}
+                  renderChart={() => (
+                    <ResponsiveContainer width="100%" height={520}>
+                      <AreaChart data={periodStartsByDate}>
+                        <CartesianGrid strokeDasharray={CHART_GRID_DASH} stroke={CHART_GRID_STROKE} />
+                        <XAxis dataKey="date" tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} />
+                        <YAxis tick={{ ...CHART_TICK_STYLE }} axisLine={CHART_AXIS_LINE_STYLE} tickLine={CHART_TICK_LINE_STYLE} allowDecimals={false} />
+                        <Tooltip
+                          contentStyle={{ ...CHART_TOOLTIP_CONTENT_STYLE }}
+                          itemStyle={{ ...CHART_TOOLTIP_ITEM_STYLE }}
+                          labelStyle={{ ...CHART_TOOLTIP_LABEL_STYLE }}
+                        />
+                        <Area type="monotone" dataKey="count" name={t.analytics.periodStarts} stroke={seriesColor(4)} fill={seriesColor(4)} fillOpacity={0.24} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  )}
+                />
+              </>
+            )}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
             {/* Usuarios más activos */}
             {mostActiveUsers.length > 0 && (
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-              <h2 className="text-lg font-medium text-black mb-4 flex items-center">
+            <div className="rounded-2xl border border-gray-200/50 bg-white p-6 shadow-lg">
+              <h2 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
                 <TrendingUp className="h-5 w-5 text-green-600 mr-2" />
                 {t.overview.mostActiveUsers}
               </h2>
@@ -611,7 +838,7 @@ export default function OverviewPage() {
                           <span className="text-sm font-medium text-blue-600">{index + 1}</span>
                         </div>
                         <div>
-                          <p className="text-sm font-medium text-black">{getDisplayUsername(user)}</p>
+                          <p className="text-sm font-medium text-gray-900">{getDisplayUsername(user)}</p>
                           <p className="text-xs text-gray-600">
                             {user.recordCount} {t.dashboard.records}
                           </p>
@@ -622,7 +849,7 @@ export default function OverviewPage() {
                           {user.isActive && (
                             <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                           )}
-                          <span className="text-sm text-black">{user.recordCount}</span>
+                          <span className="text-sm text-gray-900">{user.recordCount}</span>
                         </div>
                         {user.lastActivity && (
                           <p className="text-xs text-gray-600">
@@ -638,8 +865,8 @@ export default function OverviewPage() {
             )}
 
             {/* Datos recientes */}
-            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-              <h2 className="text-lg font-medium text-black mb-4 flex items-center">
+            <div className="rounded-2xl border border-gray-200/50 bg-white p-6 shadow-lg">
+              <h2 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
                 <Clock className="h-5 w-5 text-orange-600 mr-2" />
                 {t.overview.recentActivity}
               </h2>
@@ -654,7 +881,7 @@ export default function OverviewPage() {
                       <div className="flex items-center">
                         {getTypeIcon(item.type)}
                         <div className="ml-3">
-                          <p className="text-sm font-medium text-black">
+                          <p className="text-sm font-medium text-gray-900">
                             {getTypeLabel(item.type)} - {item.username}
                           </p>
                           <p className="text-xs text-gray-600">
@@ -681,8 +908,8 @@ export default function OverviewPage() {
           </div>
 
           {/* Métricas adicionales */}
-          <div className="mt-8 bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-            <h2 className="text-lg font-medium text-black mb-4 flex items-center">
+          <div className="mt-8 rounded-2xl border border-gray-200/50 bg-white p-6 shadow-lg">
+            <h2 className="text-lg font-medium text-gray-900 mb-4 flex items-center">
               <BarChart3 className="h-5 w-5 text-indigo-600 mr-2" />
               {t.overview.additionalSystemMetrics}
             </h2>
@@ -723,4 +950,4 @@ export default function OverviewPage() {
       </div>
     </HybridProtectedRoute>
   )
-} 
+}
