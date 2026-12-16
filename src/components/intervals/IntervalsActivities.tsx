@@ -1,9 +1,13 @@
 "use client";
 
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Download, Search } from "lucide-react";
 import { apiRequest } from "@/lib/api-client";
 import { ActivityTypeIcon } from "@/components/intervals/activity-type-icons";
+import {
+  IntervalsActivityAnalysis,
+  type IntervalsActivityAnalysisLabels,
+} from "@/components/intervals/IntervalsActivityAnalysis";
 import Pagination, { type PaginationLabels } from "@/components/intervals/Pagination";
 import type { IntervalsActivity, IntervalsLabels } from "@/lib/intervals/types";
 import { METRIC_UNITS, metersToKmOrMi } from "@/lib/intervals/units";
@@ -60,6 +64,13 @@ export interface ActivitySpecificLabels {
   intervalsEmpty?: string;
   intervalsError?: string;
   intervalsSkyline?: string;
+  /** Tabla de intervalos mejorada; opcionales con default ES. */
+  selectAll?: string;
+  selectInterval?: string;
+  exportCsv?: string;
+  averageRow?: string;
+  totalRow?: string;
+  cadence?: string;
   locale?: string;
 }
 
@@ -70,6 +81,12 @@ type ResolvedActivityLabels = ActivitySpecificLabels & {
   intervalsEmpty: string;
   intervalsError: string;
   intervalsSkyline: string;
+  selectAll: string;
+  selectInterval: string;
+  exportCsv: string;
+  averageRow: string;
+  totalRow: string;
+  cadence: string;
 };
 
 type ActivityIntervalsLoadState =
@@ -87,6 +104,12 @@ export interface IntervalsActivitiesProps {
    * distancias (solo tiempos de zona y %).
    */
   units?: IntervalsUnits;
+  /**
+   * Etiquetas propias del análisis avanzado (S8). Si no se pasan, el
+   * componente usa sus defaults en español; así no hereda claves genéricas
+   * de la tabla de actividades como `title` o `decoupling`.
+   */
+  analysisLabels?: Partial<IntervalsActivityAnalysisLabels>;
 }
 
 function isFiniteNumber(value: number | null | undefined): value is number {
@@ -228,6 +251,92 @@ function hasPositiveValues(values: Array<number | null> | null | undefined): boo
   return values?.some((value) => isFiniteNumber(value) && value > 0) ?? false;
 }
 
+const NO_INTERVALS: unknown[] = [];
+
+interface IntervalTableRow {
+  typeLabel: string | null;
+  durationSeconds: number | null;
+  distanceMeters: number | null;
+  cadence: number | null;
+  averageHr: number | null;
+  averagePower: number | null;
+  intensity: number | null;
+  zone: number | null;
+}
+
+function parseIntervalRow(item: unknown): IntervalTableRow {
+  const record = isIntervalRecord(item) ? item : {};
+  return {
+    typeLabel: intervalText(record, ["type", "label"]),
+    durationSeconds: intervalNumber(record, ["moving_time", "elapsed_time", "duration"]),
+    distanceMeters: intervalNumber(record, ["distance", "distance_m", "total_distance"]),
+    cadence: intervalNumber(record, ["average_cadence", "cadence", "avg_cadence"]),
+    averageHr: intervalNumber(record, ["average_heartrate"]),
+    averagePower: intervalNumber(record, ["average_watts", "weighted_average_watts"]),
+    intensity: intervalNumber(record, ["intensity"]),
+    zone: intervalNumber(record, ["zone", "icu_zone"]),
+  };
+}
+
+function meanOf(values: ReadonlyArray<number | null>): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const value of values) {
+    if (isFiniteNumber(value)) {
+      sum += value;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum / count : null;
+}
+
+function sumOf(values: ReadonlyArray<number | null>): number | null {
+  let sum = 0;
+  let count = 0;
+  for (const value of values) {
+    if (isFiniteNumber(value)) {
+      sum += value;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum : null;
+}
+
+/**
+ * Media de un campo ponderada por duración (criterio para FC/potencia en
+ * la fila "Media"): cada valor pesa según los segundos de su intervalo.
+ * Si ninguna fila seleccionada tiene duración > 0 utilizable, cae a media
+ * simple de los valores presentes.
+ */
+function durationWeightedMean(
+  rows: ReadonlyArray<IntervalTableRow>,
+  pick: (row: IntervalTableRow) => number | null,
+): number | null {
+  let weightedSum = 0;
+  let totalWeight = 0;
+  let simpleSum = 0;
+  let simpleCount = 0;
+  for (const row of rows) {
+    const value = pick(row);
+    if (!isFiniteNumber(value)) continue;
+    simpleSum += value;
+    simpleCount += 1;
+    const weight = row.durationSeconds;
+    if (isFiniteNumber(weight) && weight > 0) {
+      weightedSum += value * weight;
+      totalWeight += weight;
+    }
+  }
+  if (totalWeight > 0) return weightedSum / totalWeight;
+  return simpleCount > 0 ? simpleSum / simpleCount : null;
+}
+
+function escapeCsvValue(value: string | number | null): string {
+  if (value === null) return "";
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 function ZoneBars({
   title,
   values,
@@ -353,15 +462,134 @@ function IntervalsSkyline({
 function ActivityIntervalsSection({
   state,
   labels,
+  activityId,
+  units = METRIC_UNITS,
 }: {
   state: ActivityIntervalsLoadState | undefined;
   labels: ResolvedActivityLabels;
+  activityId?: string;
+  units?: IntervalsUnits;
 }) {
+  const intervals = useMemo<unknown[]>(
+    () => (state?.status === "ok" ? state.intervals : NO_INTERVALS),
+    [state],
+  );
+  const rows = useMemo(() => intervals.map(parseIntervalRow), [intervals]);
+  // Selección local por índice; por defecto todos seleccionados y, al
+  // cambiar los intervalos, se resetea a todos (ajuste de estado durante
+  // el render, patrón recomendado por React frente a un efecto).
+  const [selectedIndices, setSelectedIndices] = useState<ReadonlySet<number>>(
+    () => new Set(rows.map((_, index) => index)),
+  );
+  const [prevRows, setPrevRows] = useState(rows);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
+
+  if (prevRows !== rows) {
+    setPrevRows(rows);
+    setSelectedIndices(new Set(rows.map((_, index) => index)));
+  }
+
+  const selectedRows = rows.filter((_, index) => selectedIndices.has(index));
+  const allSelected = rows.length > 0 && selectedRows.length === rows.length;
+  const someSelected = selectedRows.length > 0 && !allSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected;
+  }, [someSelected]);
+
+  function toggleRow(index: number, checked: boolean) {
+    setSelectedIndices((current) => {
+      const next = new Set(current);
+      if (checked) next.add(index);
+      else next.delete(index);
+      return next;
+    });
+  }
+
+  function toggleAll(checked: boolean) {
+    setSelectedIndices(
+      checked ? new Set(rows.map((_, index) => index)) : new Set<number>(),
+    );
+  }
+
+  function handleExportCsv() {
+    if (selectedRows.length === 0) return;
+    const header = [
+      "type",
+      "duration_seconds",
+      "distance_m",
+      "average_cadence",
+      "average_heartrate",
+      "average_watts",
+      "intensity",
+      "zone",
+    ];
+    const lines = rows
+      .map((row, index) => ({ row, index }))
+      .filter(({ index }) => selectedIndices.has(index))
+      .map(({ row }) =>
+        [
+          escapeCsvValue(row.typeLabel),
+          escapeCsvValue(row.durationSeconds),
+          escapeCsvValue(row.distanceMeters),
+          escapeCsvValue(row.cadence),
+          escapeCsvValue(row.averageHr),
+          escapeCsvValue(row.averagePower),
+          escapeCsvValue(row.intensity),
+          escapeCsvValue(row.zone),
+        ].join(","),
+      );
+    const csv = [header.join(","), ...lines].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const fileId = activityId?.trim()
+      ? activityId.trim().replace(/[\\/]+/g, "-")
+      : "activity";
+    link.href = url;
+    link.download = `intervals-${fileId}.csv`;
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // Resumen sobre seleccionados: FC y potencia ponderadas por duración
+  // (ver durationWeightedMean); el resto, media simple. Sin seleccionados
+  // las filas de resumen muestran "—".
+  const averageDuration = meanOf(selectedRows.map((row) => row.durationSeconds));
+  const averageDistance = meanOf(selectedRows.map((row) => row.distanceMeters));
+  const averageCadence = meanOf(selectedRows.map((row) => row.cadence));
+  const averageHr = durationWeightedMean(selectedRows, (row) => row.averageHr);
+  const averagePower = durationWeightedMean(selectedRows, (row) => row.averagePower);
+  const averageIntensity = meanOf(selectedRows.map((row) => row.intensity));
+  const totalDuration = sumOf(selectedRows.map((row) => row.durationSeconds));
+  const totalDistance = sumOf(selectedRows.map((row) => row.distanceMeters));
+  const distanceHeader = units.distance === "mi" ? labels.distanceMi : labels.distanceKm;
+  const checkboxClassName =
+    "size-4 accent-blue-600 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none";
+
   return (
     <div>
-      <h4 className="mb-2 text-xs font-semibold tracking-wide text-gray-700 uppercase">
-        {labels.intervalsTable}
-      </h4>
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h4 className="text-xs font-semibold tracking-wide text-gray-700 uppercase">
+          {labels.intervalsTable}
+        </h4>
+        {state?.status === "ok" && rows.length > 0 ? (
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={selectedRows.length === 0}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-blue-300 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-gray-200 disabled:hover:text-gray-700"
+          >
+            <Download aria-hidden="true" className="size-3.5" />
+            {labels.exportCsv}
+          </button>
+        ) : null}
+      </div>
 
       {state === undefined || state.status === "loading" ? (
         <p className="text-sm text-gray-500">{labels.intervalsLoading}</p>
@@ -380,14 +608,30 @@ function ActivityIntervalsSection({
           <IntervalsSkyline intervals={state.intervals} labels={labels} />
 
           <div className="max-h-80 overflow-auto rounded-xl border border-gray-200/70 bg-white">
-            <table className="w-full min-w-[520px] text-sm">
+            <table className="w-full min-w-[760px] text-sm">
               <thead>
                 <tr className="border-b border-gray-200/80 text-left text-xs tracking-wide text-gray-500 uppercase">
+                  <th scope="col" className="px-3 py-2 font-semibold">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      checked={allSelected}
+                      onChange={(event) => toggleAll(event.target.checked)}
+                      aria-label={labels.selectAll}
+                      className={checkboxClassName}
+                    />
+                  </th>
                   <th scope="col" className="px-3 py-2 font-semibold">
                     {labels.type}
                   </th>
                   <th scope="col" className="px-3 py-2 text-right font-semibold">
                     {labels.duration}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {distanceHeader}
+                  </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {labels.cadence}
                   </th>
                   <th scope="col" className="px-3 py-2 text-right font-semibold">
                     {labels.averageHr}
@@ -398,49 +642,113 @@ function ActivityIntervalsSection({
                   <th scope="col" className="px-3 py-2 text-right font-semibold">
                     {labels.intensity}
                   </th>
+                  <th scope="col" className="px-3 py-2 text-right font-semibold">
+                    {labels.zone}
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {state.intervals.map((item, index) => {
-                  const record = isIntervalRecord(item) ? item : {};
-                  const intensity = intervalNumber(record, ["intensity"]);
-                  return (
-                    <tr
-                      key={`interval-${index}`}
-                      className="border-b border-gray-100 last:border-b-0"
-                    >
-                      <td className="px-3 py-2 whitespace-nowrap text-gray-700">
-                        {intervalText(record, ["type", "label"]) ?? EMPTY}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
-                        {formatDuration(
-                          intervalNumber(record, ["moving_time", "elapsed_time"]),
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
-                        {formatInt(
-                          intervalNumber(record, ["average_heartrate"]),
-                          labels.locale,
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
-                        {formatInt(
-                          intervalNumber(record, [
-                            "average_watts",
-                            "weighted_average_watts",
-                          ]),
-                          labels.locale,
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
-                        {intensity !== null
-                          ? `${formatDecimal(intensity, 0, labels.locale)} %`
-                          : EMPTY}
-                      </td>
-                    </tr>
-                  );
-                })}
+                {rows.map((row, index) => (
+                  <tr
+                    key={`interval-${index}`}
+                    className="border-b border-gray-100 last:border-b-0"
+                  >
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIndices.has(index)}
+                        onChange={(event) => toggleRow(index, event.target.checked)}
+                        aria-label={`${labels.selectInterval} ${index + 1}`}
+                        className={checkboxClassName}
+                      />
+                    </td>
+                    <td className="px-3 py-2 whitespace-nowrap text-gray-700">
+                      {row.typeLabel ?? EMPTY}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {formatDuration(row.durationSeconds)}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {formatDistanceValue(row.distanceMeters, units, labels.locale)}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {formatInt(row.cadence, labels.locale)}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {formatInt(row.averageHr, labels.locale)}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {formatInt(row.averagePower, labels.locale)}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {row.intensity !== null
+                        ? `${formatDecimal(row.intensity, 0, labels.locale)} %`
+                        : EMPTY}
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                      {formatInt(row.zone, labels.locale)}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
+              <tfoot>
+                <tr className="border-t border-gray-200/80 bg-slate-50 font-medium text-gray-700">
+                  <td className="px-3 py-2" aria-hidden="true" />
+                  <th scope="row" className="px-3 py-2 text-left font-medium whitespace-nowrap">
+                    {labels.averageRow}
+                  </th>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatDuration(averageDuration)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatDistanceValue(averageDistance, units, labels.locale)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatInt(averageCadence, labels.locale)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatInt(averageHr, labels.locale)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatInt(averagePower, labels.locale)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {averageIntensity !== null
+                      ? `${formatDecimal(averageIntensity, 0, labels.locale)} %`
+                      : EMPTY}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {EMPTY}
+                  </td>
+                </tr>
+                <tr className="bg-slate-50 font-medium text-gray-700">
+                  <td className="px-3 py-2" aria-hidden="true" />
+                  <th scope="row" className="px-3 py-2 text-left font-medium whitespace-nowrap">
+                    {labels.totalRow}
+                  </th>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatDuration(totalDuration)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {formatDistanceValue(totalDistance, units, labels.locale)}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {EMPTY}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {EMPTY}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {EMPTY}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {EMPTY}
+                  </td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                    {EMPTY}
+                  </td>
+                </tr>
+              </tfoot>
             </table>
           </div>
         </div>
@@ -452,11 +760,15 @@ function ActivityIntervalsSection({
 function ActivityDetail({
   activity,
   labels,
+  units,
   intervalsState,
+  analysisLabels,
 }: {
   activity: IntervalsActivity;
   labels: ResolvedActivityLabels;
+  units: IntervalsUnits;
   intervalsState?: ActivityIntervalsLoadState;
+  analysisLabels?: Partial<IntervalsActivityAnalysisLabels>;
 }) {
   const summary = formatIntervalSummary(activity.interval_summary);
   const hasZones =
@@ -534,12 +846,31 @@ function ActivityDetail({
         ))}
       </div>
 
-      <ActivityIntervalsSection state={intervalsState} labels={labels} />
+      <ActivityIntervalsSection
+        state={intervalsState}
+        labels={labels}
+        activityId={activity.id}
+        units={units}
+      />
+
+      <IntervalsActivityAnalysis
+        activityId={activity.id}
+        intervals={
+          intervalsState?.status === "ok" ? intervalsState.intervals : undefined
+        }
+        labels={analysisLabels}
+        units={units}
+      />
     </div>
   );
 }
 
-export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }: IntervalsActivitiesProps) {
+export function IntervalsActivities({
+  activities,
+  labels,
+  units = METRIC_UNITS,
+  analysisLabels,
+}: IntervalsActivitiesProps) {
   const [search, setSearch] = useState("");
   const [selectedType, setSelectedType] = useState(ALL_TYPES);
   // Pagination (T2) trabaja en base 0: página inicial = 0.
@@ -604,6 +935,12 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
     intervalsError:
       labels?.intervalsError ?? "No se pudieron cargar los intervalos de esta actividad",
     intervalsSkyline: labels?.intervalsSkyline ?? "Skyline de intervalos",
+    selectAll: labels?.selectAll ?? "Seleccionar todos",
+    selectInterval: labels?.selectInterval ?? "Seleccionar intervalo",
+    exportCsv: labels?.exportCsv ?? "Exportar CSV",
+    averageRow: labels?.averageRow ?? "Media",
+    totalRow: labels?.totalRow ?? "Total",
+    cadence: labels?.cadence ?? "Cadencia (rpm)",
     locale,
   };
 
@@ -925,6 +1262,8 @@ export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }
                             <ActivityDetail
                               activity={activity}
                               labels={t}
+                              units={units}
+                              analysisLabels={analysisLabels}
                               intervalsState={intervalsByActivity[activity.id]}
                             />
                           </div>
