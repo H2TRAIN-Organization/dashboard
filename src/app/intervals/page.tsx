@@ -173,6 +173,12 @@ function deriveAllFields(athlete: IntervalsAthlete): IntervalsFieldRow[] {
 const PANEL_CLASS_NAME =
   'rounded-2xl sm:rounded-3xl border border-gray-200/50 bg-white/90 p-8 text-center shadow-xl backdrop-blur-xl'
 
+// Contenedor centrado clásico (antes en el <main>): envuelve solo la ficha
+// Persona, las píldoras y los estados de carga/error/409. El panel de
+// sección va fuera, a todo ancho.
+const CENTERED_CONTAINER_CLASS_NAME =
+  'mx-auto w-full max-w-7xl px-3 sm:px-4 lg:px-8'
+
 const PRIMARY_BUTTON_CLASS_NAME =
   'inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-blue-600 to-blue-500 px-6 py-3 text-base font-semibold text-white shadow-lg shadow-blue-500/30 transition-all duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
 
@@ -277,55 +283,66 @@ function IntervalsContent() {
 
   if (current.status === 'loading') {
     return (
-      <LoadingState
-        label={
-          isEnglish ? 'Loading Intervals data…' : 'Cargando datos de Intervals…'
-        }
-      />
+      <div className={CENTERED_CONTAINER_CLASS_NAME}>
+        <LoadingState
+          label={
+            isEnglish
+              ? 'Loading Intervals data…'
+              : 'Cargando datos de Intervals…'
+          }
+        />
+      </div>
     )
   }
 
   if (current.status === 'not_connected') {
     return (
-      <div className={PANEL_CLASS_NAME}>
-        <h2 className="text-xl font-bold text-gray-900">
-          {isEnglish
-            ? 'Intervals.icu not connected'
-            : 'Intervals.icu sin conectar'}
-        </h2>
-        <p className="mx-auto mt-2 max-w-xl text-sm text-gray-600 sm:text-base">
-          {isEnglish
-            ? 'Connect your Intervals.icu account to see your trainings, wellness and planning here.'
-            : 'Conecta tu cuenta de Intervals.icu para ver aquí tus entrenamientos, wellness y planificación.'}
-        </p>
-        <Link href="/third-party" className={`mt-5 ${PRIMARY_BUTTON_CLASS_NAME}`}>
-          {isEnglish ? 'Connect Intervals.icu' : 'Conectar Intervals.icu'}
-        </Link>
+      <div className={CENTERED_CONTAINER_CLASS_NAME}>
+        <div className={PANEL_CLASS_NAME}>
+          <h2 className="text-xl font-bold text-gray-900">
+            {isEnglish
+              ? 'Intervals.icu not connected'
+              : 'Intervals.icu sin conectar'}
+          </h2>
+          <p className="mx-auto mt-2 max-w-xl text-sm text-gray-600 sm:text-base">
+            {isEnglish
+              ? 'Connect your Intervals.icu account to see your trainings, wellness and planning here.'
+              : 'Conecta tu cuenta de Intervals.icu para ver aquí tus entrenamientos, wellness y planificación.'}
+          </p>
+          <Link
+            href="/third-party"
+            className={`mt-5 ${PRIMARY_BUTTON_CLASS_NAME}`}
+          >
+            {isEnglish ? 'Connect Intervals.icu' : 'Conectar Intervals.icu'}
+          </Link>
+        </div>
       </div>
     )
   }
 
   if (current.status === 'error') {
     return (
-      <div role="alert" className={PANEL_CLASS_NAME}>
-        <h2 className="text-xl font-bold text-gray-900">
-          {isEnglish
-            ? 'Could not load Intervals data'
-            : 'No se pudieron cargar los datos de Intervals'}
-        </h2>
-        <p className="mx-auto mt-2 max-w-xl text-sm text-gray-600 sm:text-base">
-          {isEnglish
-            ? 'Check your connection and try again.'
-            : 'Comprueba tu conexión e inténtalo de nuevo.'}
-        </p>
-        <button
-          type="button"
-          onClick={reload}
-          className={`mt-5 ${PRIMARY_BUTTON_CLASS_NAME}`}
-        >
-          {t.intervals.retryConnection ??
-            (isEnglish ? 'Retry' : 'Reintentar')}
-        </button>
+      <div className={CENTERED_CONTAINER_CLASS_NAME}>
+        <div role="alert" className={PANEL_CLASS_NAME}>
+          <h2 className="text-xl font-bold text-gray-900">
+            {isEnglish
+              ? 'Could not load Intervals data'
+              : 'No se pudieron cargar los datos de Intervals'}
+          </h2>
+          <p className="mx-auto mt-2 max-w-xl text-sm text-gray-600 sm:text-base">
+            {isEnglish
+              ? 'Check your connection and try again.'
+              : 'Comprueba tu conexión e inténtalo de nuevo.'}
+          </p>
+          <button
+            type="button"
+            onClick={reload}
+            className={`mt-5 ${PRIMARY_BUTTON_CLASS_NAME}`}
+          >
+            {t.intervals.retryConnection ??
+              (isEnglish ? 'Retry' : 'Reintentar')}
+          </button>
+        </div>
       </div>
     )
   }
@@ -339,73 +356,101 @@ function IntervalsContent() {
 
   return (
     <>
-      {data.source === 'env-demo' && (
-        <div className="mb-6 flex justify-center">
-          <span className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-1.5 text-sm font-semibold text-amber-900 shadow-sm">
-            {isEnglish
-              ? 'Demo data (server account)'
-              : 'Datos demo (cuenta del servidor)'}
-          </span>
+      <div className={CENTERED_CONTAINER_CLASS_NAME}>
+        {data.source === 'env-demo' && (
+          <div className="mb-6 flex justify-center">
+            <span className="inline-flex items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-4 py-1.5 text-sm font-semibold text-amber-900 shadow-sm">
+              {isEnglish
+                ? 'Demo data (server account)'
+                : 'Datos demo (cuenta del servidor)'}
+            </span>
+          </div>
+        )}
+
+        <IntervalsPersona
+          athlete={data.athlete}
+          allFields={allFields}
+          labels={t.intervals}
+          units={units}
+        />
+
+        <div
+          className="mt-12 sm:mt-16 mb-8 flex flex-wrap justify-center gap-3 sm:gap-4"
+          role="tablist"
+          aria-label="Intervals"
+        >
+          {(Object.keys(sectionLabels) as IntervalsSection[]).map((key) => {
+            const Icon = SECTION_ICONS[key]
+            const selected = section === key
+            // Con ratón: preventDefault en mousedown impide que el foco centre
+            // la pastilla en el viewport y desplace la página. Por teclado no
+            // hay mousedown, así Tab conserva el foco y Enter/Espacio activan.
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onMouseDown={(event) => {
+                  if (event.button === 0) event.preventDefault()
+                }}
+                onClick={() => setSection(key)}
+                className={
+                  selected
+                    ? 'inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-blue-600 to-blue-500 px-6 sm:px-9 py-3 text-base sm:text-lg font-semibold text-white shadow-lg shadow-blue-500/30 transition-all duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
+                    : 'inline-flex items-center gap-2.5 rounded-full bg-white/90 backdrop-blur-xl border border-gray-200/50 px-6 sm:px-9 py-3 text-base sm:text-lg font-semibold text-blue-900 shadow transition-all duration-300 hover:scale-105 hover:border-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
+                }
+              >
+                <Icon className="h-5 w-5" aria-hidden="true" />
+                {sectionLabels[key]}
+              </button>
+            )
+          })}
         </div>
-      )}
-
-      <IntervalsPersona
-        athlete={data.athlete}
-        allFields={allFields}
-        labels={t.intervals}
-        units={units}
-      />
-
-      <div className="mt-12 sm:mt-16 mb-8 flex flex-wrap justify-center gap-3 sm:gap-4" role="tablist" aria-label="Intervals">
-        {(Object.keys(sectionLabels) as IntervalsSection[]).map((key) => {
-          const Icon = SECTION_ICONS[key]
-          const selected = section === key
-          // Con ratón: preventDefault en mousedown impide que el foco centre
-          // la pastilla en el viewport y desplace la página. Por teclado no
-          // hay mousedown, así Tab conserva el foco y Enter/Espacio activan.
-          return (
-            <button
-              key={key}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              onMouseDown={(event) => {
-                if (event.button === 0) event.preventDefault()
-              }}
-              onClick={() => setSection(key)}
-              className={
-                selected
-                  ? 'inline-flex items-center gap-2.5 rounded-full bg-gradient-to-r from-blue-600 to-blue-500 px-6 sm:px-9 py-3 text-base sm:text-lg font-semibold text-white shadow-lg shadow-blue-500/30 transition-all duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
-                  : 'inline-flex items-center gap-2.5 rounded-full bg-white/90 backdrop-blur-xl border border-gray-200/50 px-6 sm:px-9 py-3 text-base sm:text-lg font-semibold text-blue-900 shadow transition-all duration-300 hover:scale-105 hover:border-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
-              }
-            >
-              <Icon className="h-5 w-5" aria-hidden="true" />
-              {sectionLabels[key]}
-            </button>
-          )
-        })}
       </div>
 
-      {/* Panel de alto fijo e igual para todas las secciones: el scroll es
-          interno. Fondo transparente y padding mínimo para no duplicar las
-          tarjetas internas. */}
-      <div
-        ref={sectionPanelRef}
-        className="h-[68vh] min-h-[420px] max-h-[900px] w-full max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-gray-200/50 bg-transparent p-2 shadow-sm sm:rounded-3xl sm:p-3"
-      >
-        {section === 'dayByDay' && (
-          <IntervalsWellness days={data.wellness} labels={t.intervals} units={units} />
-        )}
-        {section === 'trainings' && (
-          <IntervalsActivities activities={data.activities} labels={t.intervals} units={units} />
-        )}
-        {section === 'planning' && (
-          <IntervalsPlan events={data.plannedEvents} activities={data.activities} wellnessDays={data.wellness} labels={t.intervals} units={units} />
-        )}
-        {section === 'extras' && (
-          <IntervalsExtras extras={data.extras} activities={data.activities} labels={t.intervals} units={units} />
-        )}
-      </div>
+      {/* Panel a todo ancho (excepción): fuera del contenedor centrado, en
+          una sección w-full con solo el padding lateral. Alto fijo e igual
+          para todas las secciones: el scroll es interno. Fondo transparente
+          y padding mínimo para no duplicar las tarjetas internas. */}
+      <section className="w-full px-3 sm:px-6">
+        <div
+          ref={sectionPanelRef}
+          className="h-[68vh] min-h-[420px] max-h-[900px] w-full max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-gray-200/50 bg-transparent p-2 shadow-sm sm:rounded-3xl sm:p-3"
+        >
+          {section === 'dayByDay' && (
+            <IntervalsWellness
+              days={data.wellness}
+              labels={t.intervals}
+              units={units}
+            />
+          )}
+          {section === 'trainings' && (
+            <IntervalsActivities
+              activities={data.activities}
+              labels={t.intervals}
+              units={units}
+            />
+          )}
+          {section === 'planning' && (
+            <IntervalsPlan
+              events={data.plannedEvents}
+              activities={data.activities}
+              wellnessDays={data.wellness}
+              labels={t.intervals}
+              units={units}
+            />
+          )}
+          {section === 'extras' && (
+            <IntervalsExtras
+              extras={data.extras}
+              activities={data.activities}
+              labels={t.intervals}
+              units={units}
+            />
+          )}
+        </div>
+      </section>
     </>
   )
 }
@@ -420,7 +465,7 @@ export default function IntervalsPage() {
 
         <Navigation title={t.navigation.intervals} showBackButton={true} />
 
-        <main className="intervals-scroll-scope relative z-10 mx-auto max-w-7xl px-3 py-6 sm:px-4 lg:px-8 lg:py-10">
+        <main className="intervals-scroll-scope relative z-10 w-full py-6 lg:py-10">
           <RoleGuard requiredPermission="view_data">
             <IntervalsContent />
           </RoleGuard>
