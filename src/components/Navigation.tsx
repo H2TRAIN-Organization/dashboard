@@ -5,12 +5,42 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { useSession } from '@/contexts/SessionContext'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, LogOut, User, Sparkles, Shield, Stethoscope, Menu, X, Home as HomeIcon, Users as UsersIcon, Database, HeartPulse, Heart, TrendingUp, LayoutDashboard, Settings, Lock, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, LogOut, User, Sparkles, Shield, Stethoscope, Menu, X, Home as HomeIcon, Users as UsersIcon, Database, HeartPulse, Heart, TrendingUp, LayoutDashboard, Settings, Lock, Activity as ActivityIcon, type LucideIcon } from 'lucide-react'
 import { usePermissions } from '@/components/RoleGuard'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { useKubiosMe } from '@/hooks/useKubiosPersonal'
 import { isKubiosPersonalVisible } from '@/lib/kubios-personal'
+import { apiRequest } from '@/lib/api-client'
 import type { UserRole } from '@/lib/api-types'
+
+/**
+ * Clave de la sesión verificada (mismo criterio que useKubiosMe): la identidad
+ * del objeto de sesión cambia al iniciar o cerrar sesión, así que un nuevo
+ * inicio nunca reutiliza el snapshot de Intervals de la sesión anterior,
+ * ni siquiera durante el render previo al efecto.
+ */
+const intervalsSessionScopes = new WeakMap<object, number>()
+let nextIntervalsSessionScope = 0
+
+function intervalsSessionScopeKey(
+  session: { user: { id: string } } | null,
+): string | null {
+  if (session === null) return null
+
+  let scope = intervalsSessionScopes.get(session)
+  if (scope === undefined) {
+    nextIntervalsSessionScope += 1
+    scope = nextIntervalsSessionScope
+    intervalsSessionScopes.set(session, scope)
+  }
+
+  return `${session.user.id}\u0000${scope}`
+}
+
+interface IntervalsMeState {
+  ownerSessionKey: string | null
+  connected: boolean
+}
 
 interface NavigationProps {
   title: string
@@ -19,12 +49,24 @@ interface NavigationProps {
 
 export default function Navigation({ title, showBackButton = true }: NavigationProps) {
   const { t } = useLanguage()
-  const { session, logout } = useSession()
+  const { session, logout, loading } = useSession()
   const user = session?.user ?? null
   const { userRole, hasPermission, hasRole } = usePermissions()
   const { view: kubiosView } = useKubiosMe()
   const router = useRouter()
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
+  const intervalsSessionKey = intervalsSessionScopeKey(session)
+  // Bearer solo si la sesión expusiera access_token; hoy ClientSession no lo
+  // incluye (la identidad viaja en la cookie HttpOnly, como en Kubios), así
+  // que la petición se autentica con la cookie vía apiRequest.
+  const intervalsAccessToken = (
+    session as unknown as { access_token?: unknown } | null
+  )?.access_token
+  const [intervalsMeState, setIntervalsMeState] = useState<IntervalsMeState>({
+    ownerSessionKey: null,
+    connected: false,
+  })
+  const intervalsRequestIdRef = useRef(0)
 
   // Encabezado fijo: la altura real (móvil y escritorio) se publica en la
   // variable CSS --app-header-h y el flujo normal reserva ese espacio, de modo
@@ -42,6 +84,51 @@ export default function Navigation({ title, showBackButton = true }: NavigationP
     return () => observer.disconnect()
   }, [])
 
+  // Intervals solo aparece cuando GET /api/intervals/me confirma
+  // connected === true para la sesión actual (mismo patrón que Kubios
+  // personal: snapshot ligado a la sesión, AbortController y respuesta
+  // obsoleta descartada). apiRequest envía la cookie de sesión
+  // (credentials same-origin) con cache no-store.
+  useEffect(() => {
+    if (loading || intervalsSessionKey === null) return
+
+    const controller = new AbortController()
+    const requestId = intervalsRequestIdRef.current + 1
+    intervalsRequestIdRef.current = requestId
+    const isStale = () =>
+      controller.signal.aborted || intervalsRequestIdRef.current !== requestId
+
+    void apiRequest<unknown>('/api/intervals/me', {
+      signal: controller.signal,
+      ...(typeof intervalsAccessToken === 'string' &&
+      intervalsAccessToken.length > 0
+        ? { headers: { Authorization: `Bearer ${intervalsAccessToken}` } }
+        : {}),
+    })
+      .then((data) => {
+        if (isStale()) return
+        setIntervalsMeState({
+          ownerSessionKey: intervalsSessionKey,
+          connected:
+            typeof data === 'object' &&
+            data !== null &&
+            (data as { connected?: unknown }).connected === true,
+        })
+      })
+      .catch((caught: unknown) => {
+        if (isStale()) return
+        if (caught instanceof Error && caught.name === 'AbortError') return
+        setIntervalsMeState({
+          ownerSessionKey: intervalsSessionKey,
+          connected: false,
+        })
+      })
+
+    return () => {
+      controller.abort()
+    }
+  }, [intervalsSessionKey, intervalsAccessToken, loading])
+
   const handleSignOut = async () => {
     await logout()
     router.push('/login')
@@ -56,6 +143,13 @@ export default function Navigation({ title, showBackButton = true }: NavigationP
       kubiosView.data.status,
       kubiosView.data.measurement_count,
     )
+
+  // Solo el snapshot de la sesión actual puede anunciar Intervals; el de una
+  // sesión previa se descarta en el render, antes de que corra el efecto.
+  const intervalsConnected =
+    intervalsSessionKey !== null &&
+    intervalsMeState.ownerSessionKey === intervalsSessionKey &&
+    intervalsMeState.connected
 
   // Rutas de navegación: iconos lucide coherentes con las tarjetas del inicio.
   const allRoutes: Array<{
@@ -77,6 +171,15 @@ export default function Navigation({ title, showBackButton = true }: NavigationP
             icon: Heart,
             requiresPermission: 'view_own_kubios',
           },
+        ]
+      : []),
+    // Fase 2: visible solo si /api/intervals/me confirma la conexión para la
+    // sesión actual (la API lee hoy la cookie cifrada del usuario; la señal
+    // futura vendrá de BBDD sin tocar esta vista). Sin conexión, pendiente
+    // o error, la ruta no se anuncia.
+    ...(intervalsConnected
+      ? [
+          { path: '/intervals', label: t.navigation.intervals, icon: ActivityIcon, requiresPermission: 'view_data' },
         ]
       : []),
     { path: '/analytics', label: t.navigation.analytics, icon: TrendingUp, requiresPermission: 'view_analytics' },

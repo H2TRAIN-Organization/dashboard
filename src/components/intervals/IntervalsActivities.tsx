@@ -1,0 +1,607 @@
+"use client";
+
+import { Fragment, useId, useMemo, useState } from "react";
+import { ChevronDown, Search } from "lucide-react";
+import Pagination, { type PaginationLabels } from "@/components/intervals/Pagination";
+import type { IntervalsActivity, IntervalsLabels } from "@/lib/intervals/types";
+
+const EMPTY = "—";
+const ALL_TYPES = "__all__";
+const PAGE_SIZE = 15;
+const PAGE_SIZE_OPTIONS = [15, 25, 50, 100];
+const ZONE_BAR_CLASSES = [
+  "bg-blue-500",
+  "bg-emerald-500",
+  "bg-amber-500",
+  "bg-orange-500",
+  "bg-red-500",
+  "bg-violet-500",
+  "bg-cyan-500",
+  "bg-pink-500",
+];
+
+export interface ActivitySpecificLabels {
+  trainings: string;
+  viewDetails: string;
+  hideDetails: string;
+  noResults: string;
+  searchActivities: string;
+  activityType: string;
+  allTypes: string;
+  date: string;
+  name: string;
+  type: string;
+  duration: string;
+  distanceKm: string;
+  averageHr: string;
+  averagePower: string;
+  trainingLoad: string;
+  intensity: string;
+  calories: string;
+  detail: string;
+  description: string;
+  hrZones: string;
+  powerZones: string;
+  paceZones: string;
+  intervalSummary: string;
+  variabilityIndex: string;
+  efficiencyFactor: string;
+  decoupling: string;
+  zone: string;
+  locale?: string;
+}
+
+type ResolvedActivityLabels = ActivitySpecificLabels;
+
+export interface IntervalsActivitiesProps {
+  activities: IntervalsActivity[];
+  labels?: Partial<IntervalsLabels> & Partial<ActivitySpecificLabels>;
+}
+
+function isFiniteNumber(value: number | null | undefined): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function formatInt(value: number | null | undefined, locale?: string): string {
+  if (!isFiniteNumber(value)) return EMPTY;
+  return Math.round(value).toLocaleString(locale);
+}
+
+function formatDecimal(
+  value: number | null | undefined,
+  digits: number,
+  locale?: string,
+): string {
+  if (!isFiniteNumber(value)) return EMPTY;
+  return value.toLocaleString(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  });
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function formatDuration(totalSeconds: number | null | undefined): string {
+  if (!isFiniteNumber(totalSeconds) || totalSeconds < 0) return EMPTY;
+  const seconds = Math.floor(totalSeconds);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return `${hours}:${pad2(minutes)}:${pad2(rest)}`;
+}
+
+function formatZoneTime(totalSeconds: number): string {
+  const seconds = Math.floor(totalSeconds);
+  if (seconds >= 3600) return formatDuration(seconds);
+  return `${Math.floor(seconds / 60)}:${pad2(seconds % 60)}`;
+}
+
+function formatDistanceKm(
+  distanceMeters: number | null | undefined,
+  locale?: string,
+): string {
+  if (!isFiniteNumber(distanceMeters)) return EMPTY;
+  return formatDecimal(distanceMeters / 1000, 2, locale);
+}
+
+function formatDate(value: string | null | undefined, locale?: string): string {
+  if (!value?.trim()) return EMPTY;
+  const match = value.trim().match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/);
+  if (match) {
+    const [, year, month, day, hour, minute] = match;
+    const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
+    const formatted = date.toLocaleDateString(locale, {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    return hour ? `${formatted} ${hour}:${minute}` : formatted;
+  }
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? EMPTY : parsed.toLocaleDateString(locale);
+}
+
+function normalizeText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function startTimestamp(activity: IntervalsActivity): number {
+  const parsed = Date.parse(activity.start_date_local ?? activity.start_date ?? "");
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+}
+
+function getDecoupling(activity: IntervalsActivity): number | null {
+  const value: unknown = activity.decoupling;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function formatIntervalSummary(value: unknown): string | null {
+  if (typeof value === "string") {
+    return value.trim() ? value : null;
+  }
+  if (Array.isArray(value)) {
+    const lines = value.flatMap((item) => {
+      if (typeof item === "string" && item.trim()) return [item.trim()];
+      if (typeof item === "number" && Number.isFinite(item)) return [String(item)];
+      return [];
+    });
+    return lines.length > 0 ? lines.join("\n") : null;
+  }
+  return null;
+}
+
+function hasPositiveValues(values: Array<number | null> | null | undefined): boolean {
+  return values?.some((value) => isFiniteNumber(value) && value > 0) ?? false;
+}
+
+function ZoneBars({
+  title,
+  values,
+  zoneLabel,
+  locale,
+}: {
+  title: string;
+  values: Array<number | null> | null | undefined;
+  zoneLabel: string;
+  locale?: string;
+}) {
+  if (!values || !hasPositiveValues(values)) return null;
+  const total = values.reduce<number>(
+    (sum, value) => sum + (isFiniteNumber(value) && value > 0 ? value : 0),
+    0,
+  );
+  if (total <= 0) return null;
+
+  return (
+    <div>
+      <h5 className="mb-2 text-xs font-semibold tracking-wide text-gray-700 uppercase">
+        {title}
+      </h5>
+      <div className="space-y-1.5">
+        {values.map((value, index) => {
+          const seconds = isFiniteNumber(value) && value > 0 ? value : 0;
+          const percent = (seconds / total) * 100;
+          const barClass = ZONE_BAR_CLASSES[index % ZONE_BAR_CLASSES.length];
+          return (
+            <div key={`${title}-${index}`} className="grid grid-cols-[2rem_1fr_7rem] items-center gap-2">
+              <span className="text-xs font-medium text-gray-600">
+                {zoneLabel}
+                {index + 1}
+              </span>
+              <div
+                className="h-2 overflow-hidden rounded-full bg-gray-200/80"
+                role="img"
+                aria-label={`${zoneLabel}${index + 1}: ${formatDecimal(percent, 1, locale)} %`}
+              >
+                <div
+                  className={`h-full rounded-full ${barClass}`}
+                  style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+                />
+              </div>
+              <span className="text-right text-xs whitespace-nowrap text-gray-600 tabular-nums">
+                {seconds > 0 ? formatZoneTime(seconds) : EMPTY} ·{" "}
+                {formatDecimal(percent, 1, locale)} %
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function ActivityDetail({
+  activity,
+  labels,
+}: {
+  activity: IntervalsActivity;
+  labels: ResolvedActivityLabels;
+}) {
+  const summary = formatIntervalSummary(activity.interval_summary);
+  const hasZones =
+    hasPositiveValues(activity.icu_hr_zones) ||
+    hasPositiveValues(activity.icu_power_zones) ||
+    hasPositiveValues(activity.pace_zone_times);
+  const kpis = [
+    {
+      label: labels.variabilityIndex,
+      value: formatDecimal(activity.icu_variability_index, 2, labels.locale),
+    },
+    {
+      label: labels.efficiencyFactor,
+      value: formatDecimal(activity.icu_efficiency_factor, 2, labels.locale),
+    },
+    { label: labels.decoupling, value: formatDecimal(getDecoupling(activity), 2, labels.locale) },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h4 className="mb-1 text-xs font-semibold tracking-wide text-gray-700 uppercase">
+          {labels.description}
+        </h4>
+        <p className="text-sm whitespace-pre-line text-gray-700">
+          {activity.description?.trim() ? activity.description : EMPTY}
+        </p>
+      </div>
+
+      {hasZones ? (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <ZoneBars
+            title={labels.hrZones}
+            values={activity.icu_hr_zones}
+            zoneLabel={labels.zone}
+            locale={labels.locale}
+          />
+          <ZoneBars
+            title={labels.powerZones}
+            values={activity.icu_power_zones}
+            zoneLabel={labels.zone}
+            locale={labels.locale}
+          />
+          <ZoneBars
+            title={labels.paceZones}
+            values={activity.pace_zone_times}
+            zoneLabel={labels.zone}
+            locale={labels.locale}
+          />
+        </div>
+      ) : null}
+
+      {summary ? (
+        <div>
+          <h4 className="mb-1 text-xs font-semibold tracking-wide text-gray-700 uppercase">
+            {labels.intervalSummary}
+          </h4>
+          <p className="text-sm whitespace-pre-line text-gray-700">{summary}</p>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {kpis.map((kpi) => (
+          <div
+            key={kpi.label}
+            className="rounded-xl border border-gray-200/70 bg-white px-3 py-2"
+          >
+            <p className="text-xs font-medium tracking-wide text-gray-500 uppercase">
+              {kpi.label}
+            </p>
+            <p className="mt-0.5 text-base font-semibold text-gray-900 tabular-nums">
+              {kpi.value}
+            </p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function IntervalsActivities({ activities, labels }: IntervalsActivitiesProps) {
+  const [search, setSearch] = useState("");
+  const [selectedType, setSelectedType] = useState(ALL_TYPES);
+  // Pagination (T2) trabaja en base 0: página inicial = 0.
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState(PAGE_SIZE);
+  const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(new Set());
+  const searchId = useId();
+  const typeId = useId();
+
+  const locale = labels?.locale ?? "es-ES";
+
+  const t: ResolvedActivityLabels = {
+    trainings: labels?.trainings ?? "Entrenamientos",
+    viewDetails: labels?.viewDetails ?? "Ver detalle",
+    noResults: labels?.noResults ?? labels?.noActivities ?? "Sin resultados",
+    hideDetails: labels?.hideDetails ?? "Ocultar detalle",
+    searchActivities:
+      labels?.searchActivities ?? labels?.searchTrainings ?? "Buscar por nombre",
+    activityType: labels?.activityType ?? "Tipo de actividad",
+    allTypes: labels?.allTypes ?? "Todos",
+    date: labels?.date ?? "Fecha",
+    name: labels?.name ?? "Nombre",
+    type: labels?.type ?? "Tipo",
+    duration: labels?.duration ?? "Duración",
+    distanceKm: labels?.distanceKm ?? "Distancia (km)",
+    averageHr: labels?.averageHr ?? "FC media (lpm)",
+    averagePower: labels?.averagePower ?? "Potencia media (W)",
+    trainingLoad: labels?.trainingLoad ?? "Carga de entrenamiento",
+    intensity: labels?.intensity ?? "Intensidad (%)",
+    calories: labels?.calories ?? "Calorías (kcal)",
+    detail: labels?.detail ?? "Detalle",
+    description: labels?.description ?? "Descripción",
+    hrZones: labels?.hrZones ?? "Zonas de FC",
+    powerZones: labels?.powerZones ?? "Zonas de potencia",
+    paceZones: labels?.paceZones ?? "Zonas de ritmo",
+    intervalSummary: labels?.intervalSummary ?? "Resumen de intervalos",
+    variabilityIndex: labels?.variabilityIndex ?? "Índice de variabilidad (VI)",
+    efficiencyFactor: labels?.efficiencyFactor ?? "Factor de eficiencia (EF)",
+    decoupling: labels?.decoupling ?? "Decoupling (%)",
+    zone: labels?.zone ?? "Z",
+    locale,
+  };
+
+  // Solo se reenvían las claves realmente aportadas: Pagination (T2) ya
+  // define sus defaults en español y un `undefined` explícito los taparía.
+  const paginationLabels: Partial<PaginationLabels> = {};
+  if (labels?.previous) paginationLabels.previous = labels.previous;
+  if (labels?.next) paginationLabels.next = labels.next;
+  if (labels?.first) paginationLabels.first = labels.first;
+  if (labels?.last) paginationLabels.last = labels.last;
+  if (labels?.page) paginationLabels.page = labels.page;
+  if (labels?.of) paginationLabels.of = labels.of;
+  if (labels?.showing) paginationLabels.showing = labels.showing;
+  if (labels?.pageSize) paginationLabels.pageSize = labels.pageSize;
+
+  const sorted = useMemo(
+    () =>
+      [...activities].sort((a, b) => {
+        const diff = startTimestamp(b) - startTimestamp(a);
+        return diff !== 0 ? diff : a.id.localeCompare(b.id, locale);
+      }),
+    [activities, locale],
+  );
+
+  const activityTypes = useMemo(() => {
+    const types = new Set<string>();
+    for (const activity of activities) {
+      if (activity.type?.trim()) types.add(activity.type.trim());
+    }
+    return [...types].sort((a, b) => a.localeCompare(b, locale));
+  }, [activities, locale]);
+
+  const filtered = useMemo(() => {
+    const query = normalizeText(search);
+    return sorted.filter((activity) => {
+      if (selectedType !== ALL_TYPES && activity.type !== selectedType) return false;
+      if (query && !normalizeText(activity.name ?? "").includes(query)) return false;
+      return true;
+    });
+  }, [sorted, search, selectedType]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.max(0, Math.min(pageIndex, totalPages - 1));
+  const pageItems = filtered.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+
+  function handleSearchChange(value: string) {
+    setSearch(value);
+    setPageIndex(0);
+  }
+
+  function handleTypeChange(value: string) {
+    setSelectedType(value);
+    setPageIndex(0);
+  }
+
+  function handlePageSizeChange(value: number) {
+    setPageSize(value);
+    setPageIndex(0);
+  }
+
+  function toggleExpanded(id: string) {
+    setExpandedIds((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const columnCount = 11;
+
+  return (
+    <section
+      aria-label={t.trainings}
+      className="space-y-4 rounded-2xl border border-gray-200/50 bg-white/90 p-4 backdrop-blur-xl sm:rounded-3xl sm:p-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-gray-900 sm:text-lg">{t.trainings}</h2>
+        <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 tabular-nums">
+          {formatInt(activities.length, t.locale)}
+        </span>
+      </div>
+
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="relative flex-1">
+          <label htmlFor={searchId} className="sr-only">
+            {t.searchActivities}
+          </label>
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-gray-400"
+          />
+          <input
+            id={searchId}
+            type="search"
+            value={search}
+            onChange={(event) => handleSearchChange(event.target.value)}
+            placeholder={`${t.searchActivities}…`}
+            className="w-full rounded-xl border border-gray-200 bg-white py-2 pr-3 pl-9 text-sm text-gray-900 placeholder:text-gray-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 focus:outline-none"
+          />
+        </div>
+        <div className="sm:w-56">
+          <label htmlFor={typeId} className="sr-only">
+            {t.activityType}
+          </label>
+          <select
+            id={typeId}
+            value={selectedType}
+            onChange={(event) => handleTypeChange(event.target.value)}
+            className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm text-gray-900 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/30 focus:outline-none"
+          >
+            <option value={ALL_TYPES}>{t.allTypes}</option>
+            {activityTypes.map((type) => (
+              <option key={type} value={type}>
+                {type}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[980px] text-sm">
+          <thead>
+            <tr className="border-b border-gray-200/80 text-left text-xs tracking-wide text-gray-500 uppercase">
+              <th scope="col" className="px-2 py-2 font-semibold">
+                {t.date}
+              </th>
+              <th scope="col" className="px-2 py-2 font-semibold">
+                {t.name}
+              </th>
+              <th scope="col" className="px-2 py-2 font-semibold">
+                {t.type}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.duration}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.distanceKm}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.averageHr}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.averagePower}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.trainingLoad}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.intensity}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.calories}
+              </th>
+              <th scope="col" className="px-2 py-2 text-right font-semibold">
+                {t.detail}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {pageItems.length === 0 ? (
+              <tr>
+                <td colSpan={columnCount} className="px-2 py-10 text-center text-gray-500">
+                  {t.noResults}
+                </td>
+              </tr>
+            ) : (
+              pageItems.map((activity) => {
+                const expanded = expandedIds.has(activity.id);
+                const detailId = `intervals-activity-${activity.id}-detail`;
+                const displayType = activity.type?.trim() || activity.sub_type?.trim() || EMPTY;
+                const showSubType =
+                  activity.type?.trim() &&
+                  activity.sub_type?.trim() &&
+                  activity.sub_type.trim() !== activity.type.trim();
+                return (
+                  <Fragment key={activity.id}>
+                    <tr className="border-b border-gray-100 align-top hover:bg-slate-50/70">
+                      <td className="px-2 py-3 whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatDate(activity.start_date_local ?? activity.start_date, t.locale)}
+                      </td>
+                      <td className="px-2 py-3 font-medium text-gray-900">
+                        {activity.name?.trim() ? activity.name : EMPTY}
+                      </td>
+                      <td className="px-2 py-3 whitespace-nowrap text-gray-700">
+                        {displayType}
+                        {showSubType ? (
+                          <span className="block text-xs text-gray-400">{activity.sub_type}</span>
+                        ) : null}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatDuration(activity.moving_time)}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatDistanceKm(activity.distance, t.locale)}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatInt(activity.average_heartrate, t.locale)}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatInt(activity.icu_average_watts ?? activity.average_watts, t.locale)}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatDecimal(activity.icu_training_load, 1, t.locale)}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {isFiniteNumber(activity.icu_intensity)
+                          ? `${formatDecimal(activity.icu_intensity, 1, t.locale)} %`
+                          : EMPTY}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
+                        {formatInt(activity.calories, t.locale)}
+                      </td>
+                      <td className="px-2 py-3 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          aria-controls={detailId}
+                          onClick={() => toggleExpanded(activity.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 transition hover:border-blue-300 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500/40 focus-visible:outline-none"
+                        >
+                          {expanded ? t.hideDetails : t.viewDetails}
+                          <ChevronDown
+                            aria-hidden="true"
+                            className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`}
+                          />
+                        </button>
+                      </td>
+                    </tr>
+                    {expanded ? (
+                      <tr>
+                        <td colSpan={columnCount} className="bg-slate-50/70 px-3 py-4 sm:px-4">
+                          <div id={detailId}>
+                            <ActivityDetail activity={activity} labels={t} />
+                          </div>
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <Pagination
+        page={currentPage}
+        pageSize={pageSize}
+        totalItems={filtered.length}
+        onPageChange={setPageIndex}
+        onPageSizeChange={handlePageSizeChange}
+        pageSizeOptions={PAGE_SIZE_OPTIONS}
+        labels={paginationLabels}
+      />
+    </section>
+  );
+}
+
+export default IntervalsActivities;

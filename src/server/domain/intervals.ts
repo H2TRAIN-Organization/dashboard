@@ -1,0 +1,121 @@
+/**
+ * Tipos propios de la integración Intervals. Sin imports fuera de domain:
+ * las credenciales en claro solo existen en servidor y nunca se serializan
+ * a una respuesta HTTP.
+ */
+
+/** Credencial Intervals en claro (solo servidor; jamás ecoar ni loguear). */
+export interface IntervalsCredential {
+  readonly athleteId: string;
+  readonly apiKey: string;
+}
+
+/** Atleta tal cual lo devuelve la API externa, ya redactado antes de salir. */
+export type IntervalsAthleteRecord = Readonly<Record<string, unknown>>;
+
+/** Item de material con la forma del contrato de vistas (02-contracts.md). */
+export interface IntervalsGearItem {
+  readonly id?: unknown;
+  readonly name?: unknown;
+  readonly distance?: unknown;
+  readonly primary?: unknown;
+}
+
+export interface IntervalsExtras {
+  readonly gear: readonly IntervalsGearItem[];
+  readonly records: readonly unknown[];
+  readonly routes: readonly unknown[];
+}
+
+/** Origen de las credenciales usadas para construir el overview. */
+export type IntervalsConnectionSource = "connection" | "env-demo";
+
+export interface IntervalsOverview {
+  readonly athlete: IntervalsAthleteRecord;
+  readonly wellness: readonly unknown[];
+  readonly activities: readonly unknown[];
+  readonly plannedEvents: readonly unknown[];
+  readonly extras: IntervalsExtras;
+  readonly source: IntervalsConnectionSource;
+}
+
+/**
+ * Fila persistida de la conexión: la credencial va cifrada (sobre
+ * kubios-crypto, purpose token) y nunca sale del servidor en claro.
+ */
+export interface StoredIntervalsConnection {
+  readonly userId: string;
+  readonly athleteId: string;
+  readonly encryptedCredential: string;
+}
+
+export interface SaveIntervalsConnectionInput {
+  readonly userId: string;
+  readonly athleteId: string;
+  readonly encryptedCredential: string;
+}
+
+export type IntervalsErrorCode =
+  | "invalid_credentials"
+  | "upstream_error"
+  | "not_connected"
+  | "athlete_already_linked"
+  | "invalid_request"
+  | "unavailable";
+
+/**
+ * Error tipado de la integración. El mensaje es genérico: nunca incluye
+ * la clave API, el atleta ni detalles del upstream.
+ */
+export class IntervalsError extends Error {
+  readonly code: IntervalsErrorCode;
+  readonly statusCode: number;
+
+  constructor(code: IntervalsErrorCode, statusCode: number, message: string) {
+    super(message);
+    this.name = new.target.name;
+    this.code = code;
+    this.statusCode = statusCode;
+    Object.setPrototypeOf(this, new.target.prototype);
+  }
+}
+
+export class IntervalsInvalidCredentialsError extends IntervalsError {
+  constructor(message = "Credenciales de Intervals no válidas") {
+    super("invalid_credentials", 401, message);
+  }
+}
+
+export class IntervalsUpstreamError extends IntervalsError {
+  constructor(message = "Intervals no responde") {
+    super("upstream_error", 502, message);
+  }
+}
+
+export class IntervalsNotConnectedError extends IntervalsError {
+  constructor(message = "Intervals no está conectado") {
+    super("not_connected", 409, message);
+  }
+}
+
+export class IntervalsAthleteAlreadyLinkedError extends IntervalsError {
+  constructor(message = "Este atleta ya está conectado a otra cuenta") {
+    super("athlete_already_linked", 409, message);
+  }
+}
+
+export class IntervalsInvalidRequestError extends IntervalsError {
+  constructor(message = "La petición no es válida") {
+    super("invalid_request", 400, message);
+  }
+}
+
+export class IntervalsUnavailableError extends IntervalsError {
+  constructor(message = "Servicio de Intervals no disponible") {
+    super("unavailable", 503, message);
+  }
+}
+
+export function isIntervalsError(error: unknown): error is IntervalsError {
+  return error instanceof IntervalsError;
+}

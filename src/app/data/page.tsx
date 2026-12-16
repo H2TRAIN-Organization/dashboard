@@ -5,7 +5,8 @@ import type { User, InsulinData, FoodData, ExerciseData, PeriodRecord, MoodData 
 import { dataApi, errorMessage, usersApi } from '@/lib/api-client'
 import { getDisplayUsername } from '@/lib/user-mapper'
 import { formatEuropeanDate } from '@/lib/date-format'
-import { Download, Activity, Calendar, Filter, Clock, Pill, Utensils, Dumbbell, CalendarDays, Smile, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronFirst, ChevronLast, Database, Trash2, type LucideIcon } from 'lucide-react'
+import Link from 'next/link'
+import { Download, Activity, Calendar, Filter, Clock, Pill, Utensils, Dumbbell, CalendarDays, Smile, ChevronDown, ChevronUp, ChevronLeft, ChevronRight, ChevronFirst, ChevronLast, Database, Trash2, Blocks, ArrowRight, type LucideIcon } from 'lucide-react'
 import ProtectedRoute from '@/components/ProtectedRoute'
 import Navigation from '@/components/Navigation'
 import { Button } from '@/components/ui/button'
@@ -623,6 +624,29 @@ export default function DataPage() {
               </div>
             </div>
           )}
+
+          {/* Third-party Data: integraciones externas conectadas a la cuenta.
+              Prototipo Fase 1: solo navegación a /third-party (sin lógica real). */}
+          <div className="relative bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 mb-8 sm:mb-12 overflow-hidden shadow-2xl">
+            <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-blue-600/5"></div>
+            <div className="relative z-10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-center">
+                <div className="p-2 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg mr-3">
+                  <Blocks className="h-4 w-4 sm:h-5 sm:w-5 text-white" />
+                </div>
+                <div>
+                  <h2 className="text-lg sm:text-xl font-bold text-blue-900">{t.dashboard.thirdPartyData}</h2>
+                  <p className="text-xs sm:text-sm text-slate-600 mt-1">{t.dashboard.thirdPartyDescription}</p>
+                </div>
+              </div>
+              <Link href="/third-party">
+                <Button variant="default" className="gap-0 text-xs sm:text-sm duration-300 hover:scale-105">
+                  {t.dashboard.viewThirdParty}
+                  <ArrowRight className="h-3.5 w-3.5 sm:h-4 sm:w-4" aria-hidden="true" />
+                </Button>
+              </Link>
+            </div>
+          </div>
 
           {/* Filtros mejorados */}
           <div className="relative bg-white/90 backdrop-blur-xl border border-gray-200/50 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-10 mb-8 sm:mb-12 overflow-hidden shadow-2xl">

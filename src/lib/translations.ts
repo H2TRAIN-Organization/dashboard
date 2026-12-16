@@ -9,6 +9,8 @@ export interface Translations {
     data: string
     kubios: string
     adminKubios: string
+    intervals: string
+    thirdParty: string
     privacy: string
     analytics: string
     study: string
@@ -17,7 +19,188 @@ export interface Translations {
     database: string
     roles: string
   }
-  
+
+  // Etiquetas de las vistas de integraciones (Intervals.icu y Kubios).
+  // Se pasan tal cual como `labels` a los componentes de
+  // src/components/intervals. En español basta el locale: el resto de
+  // claves cae a los defaults ES de cada componente.
+intervals: {
+    locale: string
+    thirdParty?: string
+    connected?: string
+    notConnected?: string
+    available?: string
+    connect?: string
+    disconnect?: string
+    open?: string
+    close?: string
+    cancel?: string
+    kubiosAdminHint?: string
+    kubiosConnectedDescription?: string
+    intervalsConnectedDescription?: string
+    intervalsConnectDescription?: string
+    contactAdmin?: string
+    athleteId?: string
+    apiKey?: string
+    apiKeyHelp?: string
+    connecting?: string
+    connectError?: string
+    connectSuccess?: string
+    connectDescription?: string
+    athleteIdRequired?: string
+    apiKeyRequired?: string
+    showApiKey?: string
+    hideApiKey?: string
+    openIntervalsSettings?: string
+    retryConnection?: string
+    prototypeWarning?: string
+    profileConnected?: string
+    profileNotConnected?: string
+    dayByDay?: string
+    trainings?: string
+    planning?: string
+    extras?: string
+    persona?: string
+    allFields?: string
+    searchFields?: string
+    searchTrainings?: string
+    field?: string
+    group?: string
+    value?: string
+    noResults?: string
+    noActivities?: string
+    noWellnessData?: string
+    sportSettingsTitle?: string
+    sportSettingsSubtitle?: string
+    sportSettingsAriaLabel?: string
+    sportSettingsInfoTitle?: string
+    sportSettingsInfoBody?: string
+    sportSettingsEmpty?: string
+    noThresholdsDefined?: string
+    noZonesDefined?: string
+    powerZonesTitle?: string
+    hrZonesTitle?: string
+    paceZonesTitle?: string
+    zonesCountSuffix?: string
+    zoneFallbackPrefix?: string
+    weightLabel?: string
+    heightLabel?: string
+    bmiLabel?: string
+    bmiSub?: string
+    ageLabel?: string
+    ageSuffix?: string
+    timezoneLabel?: string
+    sexLabel?: string
+    sexMale?: string
+    sexFemale?: string
+    birthDateLabel?: string
+    athleteIdLabel?: string
+    noName?: string
+    noGroup?: string
+    fieldsCountSuffix?: string
+    noFieldsAvailable?: string
+    bodyDataAriaLabel?: string
+    booleanYes?: string
+    booleanNo?: string
+    sportNoType?: string
+    sportRide?: string
+    sportVirtualRide?: string
+    sportRun?: string
+    sportVirtualRun?: string
+    sportSwim?: string
+    sportWalk?: string
+    sportHike?: string
+    sportWeightTraining?: string
+    metricFtp?: string
+    metricIndoorFtp?: string
+    metricLthr?: string
+    metricMaxHr?: string
+    metricThresholdPace?: string
+    metricWPrime?: string
+    date?: string
+    restingHR?: string
+    restingHr?: string
+    restingHRUnit?: string
+    hrv?: string
+    hrvUnit?: string
+    hrUnit?: string
+    sleep?: string
+    sleepScore?: string
+    readiness?: string
+    motivation?: string
+    fatigue?: string
+    soreness?: string
+    steps?: string
+    weight?: string
+    weightUnit?: string
+    spO2?: string
+    spo2?: string
+    respiration?: string
+    atl?: string
+    ctl?: string
+    atlCtl?: string
+    atlVsCtl?: string
+    rampRate?: string
+    latestDay?: string
+    viewDetails?: string
+    hideDetails?: string
+    searchActivities?: string
+    activityType?: string
+    allTypes?: string
+    name?: string
+    type?: string
+    duration?: string
+    distanceKm?: string
+    averageHr?: string
+    averagePower?: string
+    trainingLoad?: string
+    intensity?: string
+    calories?: string
+    detail?: string
+    description?: string
+    hrZones?: string
+    powerZones?: string
+    paceZones?: string
+    intervalSummary?: string
+    variabilityIndex?: string
+    efficiencyFactor?: string
+    decoupling?: string
+    zone?: string
+    weeklyPlanning?: string
+    noPlannedEvents?: string
+    dayWithoutEvents?: string
+    noDate?: string
+    untitledEvent?: string
+    showMore?: string
+    showLess?: string
+    plannedEvent?: string
+    plannedEvents?: string
+    extrasDescription?: string
+    records?: string
+    gear?: string
+    routes?: string
+    recordLabel?: string
+    recordValue?: string
+    recordDetail?: string
+    recordSport?: string
+    distance?: string
+    elevationGain?: string
+    noRecords?: string
+    noGear?: string
+    noRoutes?: string
+    unnamedGear?: string
+    primary?: string
+    previous?: string
+    next?: string
+    first?: string
+    last?: string
+    page?: string
+    of?: string
+    showing?: string
+    pageSize?: string
+    jumpToPage?: string
+  }
+
   // Autenticación
   auth: {
     login: string
@@ -170,6 +353,9 @@ export interface Translations {
     yes: string
     no: string
     dataFilters: string
+    thirdPartyData: string
+    thirdPartyDescription: string
+    viewThirdParty: string
     clearFilters: string
     allUsers: string
     searchUser: string
@@ -816,6 +1002,8 @@ export const translations: Record<Language, Translations> = {
       data: 'Datos',
       kubios: 'Kubios',
       adminKubios: 'Kubios de participantes',
+      intervals: 'Intervals',
+      thirdParty: 'Third-party Data',
       privacy: 'Política de privacidad',
       analytics: 'Analítica',
       study: 'Estudio',
@@ -823,6 +1011,189 @@ export const translations: Record<Language, Translations> = {
       settings: 'Configuración',
       database: 'Base de Datos',
       roles: 'Roles'
+    },
+    intervals: {
+      locale: 'es-ES',
+      // Third-party integrations + connect modal
+      thirdParty: 'Tus integraciones',
+      connected: 'Conectado',
+      notConnected: 'Sin conectar',
+      available: 'Disponibles',
+      connect: 'Conectar',
+      disconnect: 'Desconectar',
+      open: 'Abrir',
+      close: 'Cerrar',
+      cancel: 'Cancelar',
+      kubiosAdminHint: 'Kubios solo se puede activar desde la administración y no se conecta desde esta pantalla.',
+      kubiosConnectedDescription: 'Tu plataforma de HRV y recuperación ya está vinculada a tu perfil.',
+      intervalsConnectedDescription: 'Entrenamientos, wellness y planificación de Intervals.icu listos en tu perfil.',
+      intervalsConnectDescription: 'Conecta tu cuenta para ver entrenamientos, wellness y planificación.',
+      contactAdmin: 'Contacta con el administrador',
+      athleteId: 'ID de atleta',
+      apiKey: 'Clave API',
+      apiKeyHelp: 'la clave API está en intervals.icu: Settings > Developer',
+      connecting: 'Conectando…',
+      connectError: 'No se pudo conectar con Intervals.icu. Revisa el ID de atleta y la clave API e inténtalo de nuevo.',
+      connectSuccess: 'Conexión con Intervals.icu realizada.',
+      connectDescription: 'Introduce tu ID de atleta y tu clave API para conectar tu perfil de Intervals.icu.',
+      athleteIdRequired: 'Introduce el ID de atleta.',
+      apiKeyRequired: 'Introduce la clave API.',
+      showApiKey: 'Mostrar clave API',
+      hideApiKey: 'Ocultar clave API',
+      openIntervalsSettings: 'Abrir intervals.icu/settings',
+      retryConnection: 'Reintentar conexión',
+      prototypeWarning: 'Prototipo Fase 1: no introduzcas tu clave API real. La conexión es simulada y la clave no se guarda ni se envía a ningún sitio.',
+      profileConnected: 'Perfil conectado',
+      profileNotConnected: 'Perfil sin conectar',
+      // Sections + persona
+      dayByDay: 'Tu día',
+      trainings: 'Entrenamientos',
+      planning: 'Planificación',
+      extras: 'Extras',
+      persona: 'Persona',
+      allFields: 'Todos los campos',
+      searchFields: 'Buscar por clave, valor o grupo…',
+      searchTrainings: 'Buscar por nombre',
+      field: 'Clave',
+      group: 'Grupo',
+      value: 'Valor',
+      noResults: 'Sin resultados',
+      noActivities: 'Sin resultados',
+      noWellnessData: 'Sin resultados',
+      sportSettingsTitle: 'Ajustes por deporte',
+      sportSettingsSubtitle: 'Umbrales y zonas de cada deporte, en su propia ficha.',
+      sportSettingsAriaLabel: 'Ajustes por deporte',
+      sportSettingsInfoTitle: 'Cada deporte tiene su propia ficha:',
+      sportSettingsInfoBody: 'el FTP de ciclismo no describe tu carrera a pie. Cada FTP, LTHR y zona solo vale para su deporte.',
+      sportSettingsEmpty: 'Este perfil no incluye ajustes por deporte.',
+      noThresholdsDefined: 'Sin umbrales definidos para este deporte.',
+      noZonesDefined: 'Sin zonas definidas para este deporte.',
+      powerZonesTitle: 'Zonas de potencia',
+      hrZonesTitle: 'Zonas de FC',
+      paceZonesTitle: 'Zonas de ritmo',
+      zonesCountSuffix: 'zonas',
+      zoneFallbackPrefix: 'Zona',
+      weightLabel: 'Peso',
+      heightLabel: 'Altura',
+      bmiLabel: 'IMC',
+      bmiSub: 'kg/m² · orientativo',
+      ageLabel: 'Edad',
+      ageSuffix: 'años',
+      timezoneLabel: 'Zona horaria',
+      sexLabel: 'Sexo',
+      sexMale: 'Masculino',
+      sexFemale: 'Femenino',
+      birthDateLabel: 'Fecha de nacimiento',
+      athleteIdLabel: 'ID de atleta:',
+      noName: 'Sin nombre',
+      noGroup: 'Sin grupo',
+      fieldsCountSuffix: 'campos',
+      noFieldsAvailable: 'Sin campos disponibles para este perfil.',
+      bodyDataAriaLabel: 'Datos corporales',
+      booleanYes: 'Sí',
+      booleanNo: 'No',
+      sportNoType: 'Deporte sin tipo',
+      sportRide: 'Ciclismo',
+      sportVirtualRide: 'Ciclismo virtual',
+      sportRun: 'Carrera',
+      sportVirtualRun: 'Carrera en cinta',
+      sportSwim: 'Natación',
+      sportWalk: 'Caminata',
+      sportHike: 'Senderismo',
+      sportWeightTraining: 'Entrenamiento de fuerza',
+      metricFtp: 'FTP',
+      metricIndoorFtp: 'FTP indoor',
+      metricLthr: 'LTHR',
+      metricMaxHr: 'FC máx.',
+      metricThresholdPace: 'Ritmo umbral',
+      metricWPrime: "W'",
+      // Wellness (day by day)
+      date: 'Fecha',
+      restingHR: 'FC reposo',
+      restingHr: 'FC reposo',
+      restingHRUnit: 'lpm',
+      hrv: 'HRV',
+      hrvUnit: 'ms',
+      hrUnit: 'lpm',
+      sleep: 'Sueño',
+      sleepScore: 'Sueño (score)',
+      readiness: 'Readiness',
+      motivation: 'Motivación',
+      fatigue: 'Fatiga',
+      soreness: 'Soreness',
+      steps: 'Pasos',
+      weight: 'Peso',
+      weightUnit: 'kg',
+      spO2: 'SpO2',
+      spo2: 'SpO2',
+      respiration: 'Respiración',
+      atl: 'ATL',
+      ctl: 'CTL',
+      atlCtl: 'ATL / CTL',
+      atlVsCtl: 'ATL vs CTL (últimos 30 días)',
+      rampRate: 'Ramp rate',
+      latestDay: 'Último día',
+      // Trainings (activities)
+      viewDetails: 'Ver detalle',
+      hideDetails: 'Ocultar detalle',
+      searchActivities: 'Buscar por nombre',
+      activityType: 'Tipo de actividad',
+      allTypes: 'Todos',
+      name: 'Nombre',
+      type: 'Tipo',
+      duration: 'Duración',
+      distanceKm: 'Distancia (km)',
+      averageHr: 'FC media (lpm)',
+      averagePower: 'Potencia media (W)',
+      trainingLoad: 'Carga de entrenamiento',
+      intensity: 'Intensidad (%)',
+      calories: 'Calorías (kcal)',
+      detail: 'Detalle',
+      description: 'Descripción',
+      hrZones: 'Zonas de FC',
+      powerZones: 'Zonas de potencia',
+      paceZones: 'Zonas de ritmo',
+      intervalSummary: 'Resumen de intervalos',
+      variabilityIndex: 'Índice de variabilidad (VI)',
+      efficiencyFactor: 'Factor de eficiencia (EF)',
+      decoupling: 'Decoupling (%)',
+      zone: 'Z',
+      // Planning
+      weeklyPlanning: 'Semana planificada',
+      noPlannedEvents: 'No hay entrenamientos programados. Cuando planifiques tu próxima semana, aparecerá aquí.',
+      dayWithoutEvents: 'Día libre: sin entrenamientos programados.',
+      noDate: 'Sin fecha programada',
+      untitledEvent: 'Entrenamiento sin título',
+      showMore: 'Ver más',
+      showLess: 'Ver menos',
+      plannedEvent: 'evento planificado',
+      plannedEvents: 'eventos planificados',
+      // Extras
+      extrasDescription: 'Récords, equipamiento y rutas',
+      records: 'Récords',
+      gear: 'Equipamiento',
+      routes: 'Rutas',
+      recordLabel: 'Récord',
+      recordValue: 'Valor',
+      recordDetail: 'Detalle',
+      recordSport: 'Deporte',
+      distance: 'Distancia',
+      elevationGain: 'Desnivel',
+      noRecords: 'Todavía no hay récords registrados. Cuando completes tus primeros entrenamientos, aparecerán aquí.',
+      noGear: 'Aún no hay equipamiento registrado. Cuando asocies una bici o unas zapatillas a tus entrenamientos, aparecerán aquí.',
+      noRoutes: 'Todavía no tienes rutas guardadas. Las rutas que crees o sigas se verán en este apartado.',
+      unnamedGear: 'Equipamiento sin nombre',
+      primary: 'Principal',
+      // Pagination
+      previous: 'Página anterior',
+      next: 'Página siguiente',
+      first: 'Primera página',
+      last: 'Última página',
+      page: 'Página',
+      of: 'de',
+      showing: 'Mostrando',
+      pageSize: 'Por página',
+      jumpToPage: 'Ir a la página'
     },
     auth: {
       login: 'Iniciar Sesión',
@@ -973,6 +1344,9 @@ export const translations: Record<Language, Translations> = {
       yes: 'Sí',
       no: 'No',
       dataFilters: 'Filtros de Datos',
+      thirdPartyData: 'Third-party Data',
+      thirdPartyDescription: 'Integraciones de terceros conectadas con tu cuenta (Kubios, Intervals.icu…).',
+      viewThirdParty: 'Ver integraciones',
       clearFilters: 'Limpiar filtros',
       allUsers: 'Todos los usuarios',
       searchUser: 'Buscar usuario...',
@@ -1598,6 +1972,8 @@ export const translations: Record<Language, Translations> = {
       data: 'Data',
       kubios: 'Kubios',
       adminKubios: 'Participant Kubios data',
+      intervals: 'Intervals',
+      thirdParty: 'Third-party Data',
       privacy: 'Privacy policy',
       analytics: 'Analytics',
       study: 'Study',
@@ -1605,6 +1981,189 @@ export const translations: Record<Language, Translations> = {
       settings: 'Settings',
       database: 'Database',
       roles: 'Roles'
+    },
+    intervals: {
+      locale: 'en-GB',
+      // Third-party integrations + connect modal
+      thirdParty: 'Your integrations',
+      connected: 'Connected',
+      notConnected: 'Not connected',
+      available: 'Available',
+      connect: 'Connect',
+      disconnect: 'Disconnect',
+      open: 'Open',
+      close: 'Close',
+      cancel: 'Cancel',
+      kubiosAdminHint: 'Kubios can only be enabled by an administrator and cannot be connected from this screen.',
+      kubiosConnectedDescription: 'Your HRV and recovery platform is already linked to your profile.',
+      intervalsConnectedDescription: 'Intervals.icu trainings, wellness and planning ready in your profile.',
+      intervalsConnectDescription: 'Connect your account to see trainings, wellness and planning.',
+      contactAdmin: 'Contact the administrator',
+      athleteId: 'Athlete ID',
+      apiKey: 'API key',
+      apiKeyHelp: 'the API key is at intervals.icu: Settings > Developer',
+      connecting: 'Connecting…',
+      connectError: 'Could not connect to Intervals.icu. Check your athlete ID and API key and try again.',
+      connectSuccess: 'Connected to Intervals.icu.',
+      connectDescription: 'Enter your athlete ID and API key to connect your Intervals.icu profile.',
+      athleteIdRequired: 'Enter the athlete ID.',
+      apiKeyRequired: 'Enter the API key.',
+      showApiKey: 'Show API key',
+      hideApiKey: 'Hide API key',
+      openIntervalsSettings: 'Open intervals.icu/settings',
+      retryConnection: 'Retry connection',
+      prototypeWarning: 'Phase 1 prototype: do not enter your real API key. The connection is simulated and the key is not stored or sent anywhere.',
+      profileConnected: 'Profile connected',
+      profileNotConnected: 'Profile not connected',
+      // Sections + persona
+      dayByDay: 'Your day',
+      trainings: 'Trainings',
+      planning: 'Planned week',
+      extras: 'Extras',
+      persona: 'Persona',
+      allFields: 'All fields',
+      searchFields: 'Search by key, value or group…',
+      searchTrainings: 'Search by name',
+      field: 'Key',
+      group: 'Group',
+      value: 'Value',
+      noResults: 'No results',
+      noActivities: 'No activities',
+      noWellnessData: 'No wellness data',
+      sportSettingsTitle: 'Per-sport settings',
+      sportSettingsSubtitle: 'Thresholds and zones for each sport, in its own file.',
+      sportSettingsAriaLabel: 'Per-sport settings',
+      sportSettingsInfoTitle: 'Each sport has its own file:',
+      sportSettingsInfoBody: 'cycling FTP does not describe your running. Every FTP, LTHR and zone only applies to its sport.',
+      sportSettingsEmpty: 'This profile does not include per-sport settings.',
+      noThresholdsDefined: 'No thresholds defined for this sport.',
+      noZonesDefined: 'No zones defined for this sport.',
+      powerZonesTitle: 'Power zones',
+      hrZonesTitle: 'Heart rate zones',
+      paceZonesTitle: 'Pace zones',
+      zonesCountSuffix: 'zones',
+      zoneFallbackPrefix: 'Zone',
+      weightLabel: 'Weight',
+      heightLabel: 'Height',
+      bmiLabel: 'BMI',
+      bmiSub: 'kg/m² · indicative',
+      ageLabel: 'Age',
+      ageSuffix: 'years',
+      timezoneLabel: 'Timezone',
+      sexLabel: 'Sex',
+      sexMale: 'Male',
+      sexFemale: 'Female',
+      birthDateLabel: 'Date of birth',
+      athleteIdLabel: 'Athlete ID:',
+      noName: 'No name',
+      noGroup: 'No group',
+      fieldsCountSuffix: 'fields',
+      noFieldsAvailable: 'No fields available for this profile.',
+      bodyDataAriaLabel: 'Body data',
+      booleanYes: 'Yes',
+      booleanNo: 'No',
+      sportNoType: 'Sport without type',
+      sportRide: 'Cycling',
+      sportVirtualRide: 'Virtual cycling',
+      sportRun: 'Running',
+      sportVirtualRun: 'Treadmill running',
+      sportSwim: 'Swimming',
+      sportWalk: 'Walking',
+      sportHike: 'Hiking',
+      sportWeightTraining: 'Strength training',
+      metricFtp: 'FTP',
+      metricIndoorFtp: 'Indoor FTP',
+      metricLthr: 'LTHR',
+      metricMaxHr: 'Max HR',
+      metricThresholdPace: 'Threshold pace',
+      metricWPrime: "W'",
+      // Wellness (day by day)
+      date: 'Date',
+      restingHR: 'Resting HR',
+      restingHr: 'Resting HR',
+      restingHRUnit: 'bpm',
+      hrv: 'HRV',
+      hrvUnit: 'ms',
+      hrUnit: 'bpm',
+      sleep: 'Sleep',
+      sleepScore: 'Sleep (score)',
+      readiness: 'Readiness',
+      motivation: 'Motivation',
+      fatigue: 'Fatigue',
+      soreness: 'Soreness',
+      steps: 'Steps',
+      weight: 'Weight',
+      weightUnit: 'kg',
+      spO2: 'SpO2',
+      spo2: 'SpO2',
+      respiration: 'Respiration',
+      atl: 'ATL',
+      ctl: 'CTL',
+      atlCtl: 'ATL / CTL',
+      atlVsCtl: 'ATL vs CTL (last 30 days)',
+      rampRate: 'Ramp rate',
+      latestDay: 'Latest day',
+      // Trainings (activities)
+      viewDetails: 'View details',
+      hideDetails: 'Hide details',
+      searchActivities: 'Search by name',
+      activityType: 'Activity type',
+      allTypes: 'All',
+      name: 'Name',
+      type: 'Type',
+      duration: 'Duration',
+      distanceKm: 'Distance (km)',
+      averageHr: 'Avg HR (bpm)',
+      averagePower: 'Avg power (W)',
+      trainingLoad: 'Training load',
+      intensity: 'Intensity (%)',
+      calories: 'Calories (kcal)',
+      detail: 'Detail',
+      description: 'Description',
+      hrZones: 'Heart rate zones',
+      powerZones: 'Power zones',
+      paceZones: 'Pace zones',
+      intervalSummary: 'Interval summary',
+      variabilityIndex: 'Variability index (VI)',
+      efficiencyFactor: 'Efficiency factor (EF)',
+      decoupling: 'Decoupling (%)',
+      zone: 'Z',
+      // Planning
+      weeklyPlanning: 'Weekly planning',
+      noPlannedEvents: 'No planned trainings. When you plan your next week, they will appear here.',
+      dayWithoutEvents: 'Day off: no planned trainings.',
+      noDate: 'No scheduled date',
+      untitledEvent: 'Untitled training',
+      showMore: 'Show more',
+      showLess: 'Show less',
+      plannedEvent: 'planned event',
+      plannedEvents: 'planned events',
+      // Extras
+      extrasDescription: 'Records, gear and routes',
+      records: 'Records',
+      gear: 'Gear',
+      routes: 'Routes',
+      recordLabel: 'Record',
+      recordValue: 'Value',
+      recordDetail: 'Detail',
+      recordSport: 'Sport',
+      distance: 'Distance',
+      elevationGain: 'Elevation gain',
+      noRecords: 'No records yet. When you complete your first trainings, they will appear here.',
+      noGear: 'No gear registered yet. When you associate a bike or shoes with your trainings, they will appear here.',
+      noRoutes: 'You have no saved routes yet. Routes you create or follow will appear here.',
+      unnamedGear: 'Unnamed gear',
+      primary: 'Primary',
+      // Pagination
+      previous: 'Previous page',
+      next: 'Next page',
+      first: 'First page',
+      last: 'Last page',
+      page: 'Page',
+      of: 'of',
+      showing: 'Showing',
+      pageSize: 'Per page',
+      jumpToPage: 'Go to page'
     },
     auth: {
       login: 'Login',
@@ -1755,6 +2314,9 @@ export const translations: Record<Language, Translations> = {
       yes: 'Yes',
       no: 'No',
       dataFilters: 'Data Filters',
+      thirdPartyData: 'Third-party Data',
+      thirdPartyDescription: 'Third-party integrations connected to your account (Kubios, Intervals.icu…).',
+      viewThirdParty: 'View integrations',
       clearFilters: 'Clear filters',
       allUsers: 'All users',
       searchUser: 'Search user...',
