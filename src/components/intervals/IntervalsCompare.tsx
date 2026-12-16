@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import {
   Activity,
   ArrowLeftRight,
@@ -57,6 +57,13 @@ export interface IntervalsCompareLabels {
   periodSelector: string
   period30: string
   period90: string
+  periodCustom: string
+  customPeriod: string
+  periodAStart: string
+  periodAEnd: string
+  periodBStart: string
+  periodBEnd: string
+  invalidRange: string
   currentPeriod: string
   previousPeriod: string
   periodA: string
@@ -109,8 +116,8 @@ interface PeriodTotals {
 
 interface CumulativePoint {
   dayLabel: string
-  periodA: number
-  periodB: number
+  periodA: number | null
+  periodB: number | null
 }
 
 interface MetricRow {
@@ -177,6 +184,42 @@ function formatRange(range: PeriodRange): string {
 
 function isWithinRange(dayId: string, range: PeriodRange): boolean {
   return dayId >= range.startId && dayId <= range.endId
+}
+
+/** Nº de días inclusivo de un rango (`fin - inicio + 1`). */
+function rangeLength(range: PeriodRange): number {
+  const start = parseDayId(range.startId)
+  const end = parseDayId(range.endId)
+  if (start === null || end === null) return 0
+  const [startYear, startMonth, startDay] = start.split('-').map(Number)
+  const [endYear, endMonth, endDay] = end.split('-').map(Number)
+  const startMs = Date.UTC(startYear ?? 1970, (startMonth ?? 1) - 1, startDay ?? 1)
+  const endMs = Date.UTC(endYear ?? 1970, (endMonth ?? 1) - 1, endDay ?? 1)
+  return Math.floor((endMs - startMs) / DAY_MS) + 1
+}
+
+function isInvertedRange(startRaw: string, endRaw: string): boolean {
+  const start = parseDayId(startRaw)
+  const end = parseDayId(endRaw)
+  return start !== null && end !== null && start > end
+}
+
+/**
+ * Normalización de rangos personalizados: si falta o no valida alguna
+ * fecha se usa el rango por defecto de 30 días de ese periodo; si
+ * inicio > fin se muestra el aviso y se intercambian inicio/fin para
+ * no romper el cálculo (los rangos pueden solaparse o diferir en
+ * longitud entre A y B).
+ */
+function resolveCustomRange(
+  startRaw: string,
+  endRaw: string,
+  fallback: PeriodRange | null,
+): PeriodRange | null {
+  const start = parseDayId(startRaw)
+  const end = parseDayId(endRaw)
+  if (start === null || end === null) return fallback
+  return start <= end ? { startId: start, endId: end } : { startId: end, endId: start }
 }
 
 function activityDayId(activity: IntervalsActivity): string | null {
@@ -276,7 +319,9 @@ function formatPercent(percent: number | null, locale: string): string {
 /**
  * Sub-pestaña "Compare" de Totales: compara el periodo actual (A, los
  * últimos N días hasta la fecha con datos más reciente) con el periodo
- * inmediatamente anterior (B, los N días previos), con N = 30 o 90.
+ * inmediatamente anterior (B, los N días previos), con N = 30 o 90, o
+ * dos rangos personalizados elegidos por el usuario (A y B, de cualquier
+ * longitud u orden entre sí).
  *
  * Muestra las tarjetas de totales por métrica (valor A, valor B, delta
  * absoluto y %: delta positivo en verde, negativo en rojo, 0 neutro),
@@ -291,15 +336,22 @@ export function IntervalsCompare({
   units = METRIC_UNITS,
   labels,
 }: IntervalsCompareProps) {
-  const [periodDays, setPeriodDays] = useState<PeriodDays>(DEFAULT_PERIOD)
-
   const locale = labels?.locale ?? 'es-ES'
+  const inputIdBase = useId().replace(/:/g, '')
 
   const t = {
     title: labels?.title ?? 'Comparar periodos',
     periodSelector: labels?.periodSelector ?? 'Selector de periodo',
     period30: labels?.period30 ?? '30 días',
     period90: labels?.period90 ?? '90 días',
+    periodCustom: labels?.periodCustom ?? 'Personalizado',
+    customPeriod: labels?.customPeriod ?? 'Periodo personalizado',
+    periodAStart: labels?.periodAStart ?? 'Inicio A',
+    periodAEnd: labels?.periodAEnd ?? 'Fin A',
+    periodBStart: labels?.periodBStart ?? 'Inicio B',
+    periodBEnd: labels?.periodBEnd ?? 'Fin B',
+    invalidRange:
+      labels?.invalidRange ?? 'La fecha de inicio debe ser anterior o igual a la de fin.',
     currentPeriod: labels?.currentPeriod ?? 'Periodo actual',
     previousPeriod: labels?.previousPeriod ?? 'Periodo anterior',
     periodA: labels?.periodA ?? 'A',
@@ -340,18 +392,61 @@ export function IntervalsCompare({
     if (dayId !== null && (todayId === null || dayId > todayId)) todayId = dayId
   }
 
-  // A = [hoy − N + 1, hoy]; B = los N días inmediatamente anteriores a A.
-  const rangeA: PeriodRange | null =
+  // Rangos por defecto de 30 días: fallback de los personalizados y
+  // valores iniciales de los inputs al entrar en modo personalizado.
+  const fallbackRangeA30: PeriodRange | null =
     todayId !== null
-      ? { startId: addDaysToId(todayId, -(periodDays - 1)), endId: todayId }
+      ? { startId: addDaysToId(todayId, -(DEFAULT_PERIOD - 1)), endId: todayId }
       : null
-  const rangeB: PeriodRange | null =
-    rangeA !== null
+  const fallbackRangeB30: PeriodRange | null =
+    fallbackRangeA30 !== null
       ? {
-          startId: addDaysToId(rangeA.startId, -periodDays),
-          endId: addDaysToId(rangeA.startId, -1),
+          startId: addDaysToId(fallbackRangeA30.startId, -DEFAULT_PERIOD),
+          endId: addDaysToId(fallbackRangeA30.startId, -1),
         }
       : null
+
+  const [periodSelection, setPeriodSelection] = useState<PeriodDays | 'custom'>(DEFAULT_PERIOD)
+  const [customAStart, setCustomAStart] = useState<string>(() => fallbackRangeA30?.startId ?? '')
+  const [customAEnd, setCustomAEnd] = useState<string>(() => fallbackRangeA30?.endId ?? '')
+  const [customBStart, setCustomBStart] = useState<string>(() => fallbackRangeB30?.startId ?? '')
+  const [customBEnd, setCustomBEnd] = useState<string>(() => fallbackRangeB30?.endId ?? '')
+
+  const isCustom = periodSelection === 'custom'
+  const presetDays: PeriodDays = isCustom ? DEFAULT_PERIOD : periodSelection
+
+  // Presets: A = [hoy − N + 1, hoy]; B = los N días inmediatamente
+  // anteriores a A. Personalizado: rangos validados/normalizados.
+  const presetRangeA: PeriodRange | null =
+    todayId !== null && !isCustom
+      ? { startId: addDaysToId(todayId, -(presetDays - 1)), endId: todayId }
+      : null
+  const presetRangeB: PeriodRange | null =
+    presetRangeA !== null
+      ? {
+          startId: addDaysToId(presetRangeA.startId, -presetDays),
+          endId: addDaysToId(presetRangeA.startId, -1),
+        }
+      : null
+  const rangeA: PeriodRange | null = isCustom
+    ? resolveCustomRange(customAStart, customAEnd, fallbackRangeA30)
+    : presetRangeA
+  const rangeB: PeriodRange | null = isCustom
+    ? resolveCustomRange(customBStart, customBEnd, fallbackRangeB30)
+    : presetRangeB
+  const showInvalidRange =
+    isCustom &&
+    (isInvertedRange(customAStart, customAEnd) || isInvertedRange(customBStart, customBEnd))
+
+  // Al entrar en personalizado, si algún input quedó vacío (p. ej. los
+  // datos llegaron tras el montaje), se siembra con el rango de 30 días.
+  const handleSelectCustom = () => {
+    setPeriodSelection('custom')
+    if (customAStart === '' && fallbackRangeA30 !== null) setCustomAStart(fallbackRangeA30.startId)
+    if (customAEnd === '' && fallbackRangeA30 !== null) setCustomAEnd(fallbackRangeA30.endId)
+    if (customBStart === '' && fallbackRangeB30 !== null) setCustomBStart(fallbackRangeB30.startId)
+    if (customBEnd === '' && fallbackRangeB30 !== null) setCustomBEnd(fallbackRangeB30.endId)
+  }
 
   const filterByRange = (dayId: string | null, range: PeriodRange | null): boolean =>
     dayId !== null && range !== null && isWithinRange(dayId, range)
@@ -415,20 +510,29 @@ export function IntervalsCompare({
     buildMetric('calories', Flame, 'from-amber-500 to-amber-600', t.calories, totalsA.calories, totalsB.calories, formatCalories),
   ]
 
-  // Carga acumulada por día transcurrido (1..N) de cada periodo.
+  // Carga acumulada por día transcurrido (1..max(lenA, lenB)) de cada
+  // periodo; más allá de la longitud de un periodo su valor es `null`.
   const dailyA = dailyTrainingLoads(activitiesA)
   const dailyB = dailyTrainingLoads(activitiesB)
+  const lengthA = rangeA !== null ? rangeLength(rangeA) : 0
+  const lengthB = rangeB !== null ? rangeLength(rangeB) : 0
+  const maxLength = Math.max(lengthA, lengthB)
+  const showChartDots = maxLength <= 45
   let cumulativeA = 0
   let cumulativeB = 0
   const chartData: CumulativePoint[] =
     rangeA !== null && rangeB !== null
-      ? Array.from({ length: periodDays }, (_, index) => {
-          cumulativeA += dailyA.get(addDaysToId(rangeA.startId, index)) ?? 0
-          cumulativeB += dailyB.get(addDaysToId(rangeB.startId, index)) ?? 0
+      ? Array.from({ length: maxLength }, (_, index) => {
+          if (index < lengthA) {
+            cumulativeA += dailyA.get(addDaysToId(rangeA.startId, index)) ?? 0
+          }
+          if (index < lengthB) {
+            cumulativeB += dailyB.get(addDaysToId(rangeB.startId, index)) ?? 0
+          }
           return {
             dayLabel: t.dayLabel.replace('{day}', String(index + 1)),
-            periodA: Math.round(cumulativeA * 10) / 10,
-            periodB: Math.round(cumulativeB * 10) / 10,
+            periodA: index < lengthA ? Math.round(cumulativeA * 10) / 10 : null,
+            periodB: index < lengthB ? Math.round(cumulativeB * 10) / 10 : null,
           }
         })
       : []
@@ -521,10 +625,10 @@ export function IntervalsCompare({
             <button
               key={option}
               type="button"
-              aria-pressed={periodDays === option}
-              onClick={() => setPeriodDays(option)}
+              aria-pressed={periodSelection === option}
+              onClick={() => setPeriodSelection(option)}
               className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
-                periodDays === option
+                periodSelection === option
                   ? 'bg-blue-600 text-white shadow-sm hover:bg-blue-700'
                   : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'
               }`}
@@ -532,8 +636,81 @@ export function IntervalsCompare({
               {option === 30 ? t.period30 : t.period90}
             </button>
           ))}
+          <button
+            type="button"
+            aria-pressed={isCustom}
+            onClick={handleSelectCustom}
+            className={`rounded-full px-3 py-1 text-xs font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 ${
+              isCustom
+                ? 'bg-blue-600 text-white shadow-sm hover:bg-blue-700'
+                : 'text-slate-600 hover:bg-blue-50 hover:text-blue-700'
+            }`}
+          >
+            {t.periodCustom}
+          </button>
         </div>
       </div>
+
+      {isCustom && (
+        <div className="rounded-2xl border border-gray-200/50 bg-white/90 p-4 shadow-lg backdrop-blur-xl sm:rounded-3xl">
+          <h4 className="text-sm font-semibold text-slate-800">{t.customPeriod}</h4>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${inputIdBase}-a-start`} className="text-xs font-semibold text-slate-600">
+                {t.periodAStart}
+              </label>
+              <input
+                id={`${inputIdBase}-a-start`}
+                type="date"
+                value={customAStart}
+                onChange={(event) => setCustomAStart(event.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${inputIdBase}-a-end`} className="text-xs font-semibold text-slate-600">
+                {t.periodAEnd}
+              </label>
+              <input
+                id={`${inputIdBase}-a-end`}
+                type="date"
+                value={customAEnd}
+                onChange={(event) => setCustomAEnd(event.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${inputIdBase}-b-start`} className="text-xs font-semibold text-slate-600">
+                {t.periodBStart}
+              </label>
+              <input
+                id={`${inputIdBase}-b-start`}
+                type="date"
+                value={customBStart}
+                onChange={(event) => setCustomBStart(event.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={`${inputIdBase}-b-end`} className="text-xs font-semibold text-slate-600">
+                {t.periodBEnd}
+              </label>
+              <input
+                id={`${inputIdBase}-b-end`}
+                type="date"
+                value={customBEnd}
+                onChange={(event) => setCustomBEnd(event.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-900 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:outline-none"
+              />
+            </div>
+          </div>
+          {showInvalidRange && (
+            <p role="status" className="mt-3 text-sm text-amber-600">
+              {t.invalidRange}
+            </p>
+          )}
+        </div>
+      )}
 
       {rangeA === null || rangeB === null ? (
         <div className="rounded-2xl border border-gray-200/50 bg-white/90 p-8 text-center shadow-lg backdrop-blur-xl sm:rounded-3xl">
@@ -653,7 +830,7 @@ export function IntervalsCompare({
                     name={`${t.periodA} · ${t.currentPeriod}`}
                     stroke={seriesColor(0)}
                     strokeWidth={2.5}
-                    dot={periodDays === 90 ? false : { r: 2, strokeWidth: 1 }}
+                    dot={showChartDots ? { r: 2, strokeWidth: 1 } : false}
                     activeDot={{ r: 4 }}
                   />
                   <Line
@@ -662,7 +839,7 @@ export function IntervalsCompare({
                     name={`${t.periodB} · ${t.previousPeriod}`}
                     stroke={seriesColor(1)}
                     strokeWidth={2.5}
-                    dot={periodDays === 90 ? false : { r: 2, strokeWidth: 1 }}
+                    dot={showChartDots ? { r: 2, strokeWidth: 1 } : false}
                     activeDot={{ r: 4 }}
                   />
                 </LineChart>
