@@ -238,8 +238,8 @@ function toFiniteNumber(value: unknown): number | null {
 }
 
 /**
- * Peso del atleta: `weight` si viene; si no, `icu_weight` (perfil real:
- * `weight: null` con `icu_weight: 76.0` presente).
+ * Peso del atleta: `weight` si viene; si no, `icu_weight`
+ * (p. ej. `weight: null` con `icu_weight` presente).
  */
 function resolveAthleteWeight(athlete: IntervalsAthlete): number | null {
   return toFiniteNumber(athlete.weight) ?? toFiniteNumber(athlete.icu_weight) ?? null
@@ -375,7 +375,7 @@ function birthInfoFromTimestamp(
   value: number,
   locale?: string,
 ): BirthInfo | null {
-  // Umbral anti año-suelto (p. ej. 1992): un epoch de nacimiento plausible
+  // Umbral anti año-suelto: un epoch de nacimiento plausible
   // está muy por encima de 1e6 en segundos o milisegundos.
   if (!Number.isFinite(value) || Math.abs(value) < 1_000_000) return null
   const ms = Math.abs(value) < 1e11 ? value * 1000 : value
@@ -384,7 +384,7 @@ function birthInfoFromTimestamp(
 
 /**
  * Fecha de nacimiento de la API. Formatos aceptados: 'YYYY-MM-DD' (y
- * 'YYYY/MM/DD'), ISO con hora ('1992-04-18T00:00:00Z', con o sin zona) y
+ * 'YYYY/MM/DD'), ISO con hora ('YYYY-MM-DDTHH:mm:ssZ', con o sin zona) y
  * timestamp numérico (número o string numérico, en segundos o ms).
  */
 function parseBirthDate(
@@ -796,7 +796,20 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
     [athlete, personaLabels],
   )
 
-  const sourceFields = allFields ?? derivedFields
+  const sourceFields = useMemo<IntervalsFieldRow[]>(() => {
+    const baseFields = allFields ?? derivedFields
+    const resolvedWeight = resolveAthleteWeight(athlete)
+    if (resolvedWeight == null) return baseFields
+    const formattedWeight = formatRawValue(resolvedWeight, personaLabels)
+    // `allFields` externo puede traer `weight` crudo/vacío (p. ej. weight
+    // null con icu_weight presente): se resuelve igual que el KPI sin
+    // duplicar filas ni tocar una fila `weight` que ya tenga valor.
+    return baseFields.map((row) => {
+      if (row.key !== 'weight') return row
+      if (formatRawValue(row.value, personaLabels) !== EMPTY_VALUE) return row
+      return { ...row, value: formattedWeight }
+    })
+  }, [allFields, athlete, derivedFields, personaLabels])
 
   const filteredFields = useMemo(() => {
     const sorted = [...sourceFields].sort((a, b) => {
