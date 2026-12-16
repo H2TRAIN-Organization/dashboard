@@ -33,6 +33,14 @@ import { jsonResult, type HttpResult } from "../problem";
  *             redactado de GET /activity/{id}/intervals; sin apiKey jamás)
  *             400 {error:'invalid_request'} (sin `id`)
  *             409 {error:'not_connected'} / 401/502/503 análogos
+ *   power-curves: 200 {curves:[...]} (procesado en application desde
+ *             GET /athlete/{id}/power-curves.json?type=Ride; null -> [])
+ *             409 {error:'not_connected'} / 401/502/503 análogos
+ *   activity-streams: 200 {activityId, activityType, streams,
+ *             sourceCount, sampledCount} (allowlist + muestreo en
+ *             application; jamás `latlng`)
+ *             400 {error:'invalid_request'} (sin `id`)
+ *             409 {error:'not_connected'} / 401/502/503 análogos
  *
  * La apiKey de entrada jamás se ecoa en ninguna respuesta.
  */
@@ -55,6 +63,12 @@ export interface IntervalsHttpHandlers {
   activityIntervals(input: {
     token: string | undefined;
     activityId: string | null;
+  }): Promise<HttpResult>;
+  powerCurves(input: { token: string | undefined }): Promise<HttpResult>;
+  activityStreams(input: {
+    token: string | undefined;
+    activityId: string | null;
+    types: string | null;
   }): Promise<HttpResult>;
 }
 
@@ -194,6 +208,30 @@ export function createIntervalsHttpHandlers(
         const result = await deps.useCases.getActivityIntervals(
           actor,
           input.activityId ?? "",
+        );
+        return jsonResult(200, result);
+      } catch (error) {
+        return errorResult(error, "plain");
+      }
+    },
+
+    async powerCurves(input) {
+      try {
+        const actor = await requireActor(deps, input.token);
+        const result = await deps.useCases.getPowerCurves(actor);
+        return jsonResult(200, result);
+      } catch (error) {
+        return errorResult(error, "plain");
+      }
+    },
+
+    async activityStreams(input) {
+      try {
+        const actor = await requireActor(deps, input.token);
+        const result = await deps.useCases.getActivityStreams(
+          actor,
+          input.activityId ?? "",
+          { types: input.types },
         );
         return jsonResult(200, result);
       } catch (error) {

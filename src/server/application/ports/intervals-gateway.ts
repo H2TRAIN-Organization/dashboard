@@ -2,6 +2,7 @@ import type {
   IntervalsActivityIntervals,
   IntervalsAthleteRecord,
   IntervalsCredential,
+  IntervalsRawActivityStream,
 } from "@/server/domain/intervals";
 
 /** Resultado de validar una credencial contra la API de Intervals. */
@@ -74,4 +75,17 @@ export interface IntervalsGateway {
   fetchAthletePowerCurves(
     credential: IntervalsCredential,
   ): Promise<Readonly<Record<string, unknown>> | null>;
+  /**
+   * Streams de una actividad vía GET /activity/{id}/streams.json. Es el
+   * endpoint primario de la ruta activity-streams: 401/403/404 ->
+   * invalid_credentials y el resto de no-200 (o forma no-array) ->
+   * upstream_error. Devuelve solo `{type, data}` de cada ítem con forma
+   * válida (otras claves, p. ej. `latlng` en el tipo, se descartan aquí
+   * o en application por allowlist); el filtrado/redondeo/muestreo lo
+   * hace application.
+   */
+  fetchActivityStreams(
+    credential: IntervalsCredential,
+    activityId: string,
+  ): Promise<readonly IntervalsRawActivityStream[]>;
 }

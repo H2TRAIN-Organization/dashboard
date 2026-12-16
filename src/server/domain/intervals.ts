@@ -40,6 +40,71 @@ export interface IntervalsActivityIntervals {
   readonly groups: readonly unknown[];
 }
 
+/** Modelo de potencia de una curva (`powerModels` del upstream). */
+export interface IntervalsPowerCurveModel {
+  readonly type: string;
+  readonly ftp: number | null;
+  readonly criticalPower: number | null;
+  readonly wPrime: number | null;
+  readonly pMax: number | null;
+}
+
+/** Mejor esfuerzo exacto de una curva en un objetivo de segundos dado. */
+export interface IntervalsPowerCurveBestEffort {
+  readonly seconds: number;
+  readonly watts: number;
+  readonly wattsPerKg: number | null;
+}
+
+/**
+ * Curva de potencia ya procesada en application para salir por HTTP:
+ * arrays alineados y finitos, modelos y best-efforts exactos. Sin claves
+ * del upstream fuera de este contrato.
+ */
+export interface IntervalsPowerCurve {
+  readonly id: string | null;
+  readonly label: string | null;
+  readonly days: number | null;
+  readonly startDate: string | null;
+  readonly endDate: string | null;
+  readonly weightKg: number | null;
+  readonly secs: readonly number[];
+  readonly watts: readonly number[];
+  readonly wattsPerKg: readonly number[];
+  readonly models: readonly IntervalsPowerCurveModel[];
+  readonly bestEfforts: readonly IntervalsPowerCurveBestEffort[];
+}
+
+export interface IntervalsPowerCurves {
+  readonly curves: readonly IntervalsPowerCurve[];
+}
+
+/**
+ * Stream crudo de una actividad tal como llega del upstream
+ * (`{type, data, ...}`; el resto de claves se ignora en infrastructure).
+ * Los valores aún no están redondeados ni muestreados.
+ */
+export interface IntervalsRawActivityStream {
+  readonly type: string;
+  readonly data: readonly unknown[];
+}
+
+/**
+ * Streams de una actividad ya filtrados a la allowlist, muestreados y
+ * redondeados en application. `sourceCount`/`sampledCount` son los
+ * conteos de puntos del stream incluido más largo (todos los streams de
+ * una actividad comparten longitud en la práctica); 0 sin streams.
+ * `activityType` queda null: el endpoint de streams no trae el tipo de
+ * la actividad (forma nullable del contrato).
+ */
+export interface IntervalsActivityStreams {
+  readonly activityId: string;
+  readonly activityType: string | null;
+  readonly streams: Readonly<Record<string, readonly (number | null)[]>>;
+  readonly sourceCount: number;
+  readonly sampledCount: number;
+}
+
 export interface IntervalsExtras {
   readonly gear: readonly IntervalsGearItem[];
   readonly records: readonly IntervalsRecordItem[];

@@ -8,6 +8,7 @@ import {
   type IntervalsActivityIntervals,
   type IntervalsAthleteRecord,
   type IntervalsCredential,
+  type IntervalsRawActivityStream,
 } from "@/server/domain/intervals";
 import type {
   IntervalsGateway,
@@ -201,6 +202,40 @@ export class IntervalsApiClient implements IntervalsGateway {
       return null;
     }
     return response.data;
+  }
+
+  async fetchActivityStreams(
+    credential: IntervalsCredential,
+    activityId: string,
+  ): Promise<readonly IntervalsRawActivityStream[]> {
+    const response = await this.request(
+      `/api/v1/activity/${encodeURIComponent(activityId)}/streams.json`,
+      credential,
+    );
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status === 404
+    ) {
+      throw new IntervalsInvalidCredentialsError();
+    }
+    if (response.status !== 200 || !Array.isArray(response.data)) {
+      throw new IntervalsUpstreamError();
+    }
+    // Solo `{type, data}`: el resto de claves del upstream (name, data2,
+    // anomalies, custom, ...) nunca sale del cliente. La allowlist por
+    // tipo (fuera `latlng`) la aplica application.
+    const streams: IntervalsRawActivityStream[] = [];
+    for (const item of response.data) {
+      if (
+        isRecord(item) &&
+        typeof item.type === "string" &&
+        Array.isArray(item.data)
+      ) {
+        streams.push({ type: item.type, data: item.data });
+      }
+    }
+    return streams;
   }
 
   private async fetchAthleteRecord(

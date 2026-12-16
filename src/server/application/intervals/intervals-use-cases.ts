@@ -5,10 +5,16 @@ import {
   IntervalsUnavailableError,
   isIntervalsError,
   type IntervalsActivityIntervals,
+  type IntervalsActivityStreams,
   type IntervalsAthleteRecord,
   type IntervalsCredential,
   type IntervalsGearItem,
   type IntervalsOverview,
+  type IntervalsPowerCurve,
+  type IntervalsPowerCurveBestEffort,
+  type IntervalsPowerCurveModel,
+  type IntervalsPowerCurves,
+  type IntervalsRawActivityStream,
   type IntervalsRecordItem,
   type StoredIntervalsConnection,
 } from "@/server/domain/intervals";
@@ -70,6 +76,12 @@ export interface IntervalsUseCases {
     actor: ActiveActor,
     activityId: string,
   ): Promise<IntervalsActivityIntervals>;
+  getPowerCurves(actor: ActiveActor): Promise<IntervalsPowerCurves>;
+  getActivityStreams(
+    actor: ActiveActor,
+    activityId: string,
+    options?: { readonly types?: string | null },
+  ): Promise<IntervalsActivityStreams>;
 }
 
 const WINDOW_DAYS = 90;
@@ -383,6 +395,240 @@ function powerCurveRecord(payload: unknown): IntervalsRecordItem | null {
   return null;
 }
 
+const POWER_CURVE_BEST_EFFORT_TARGETS = [5, 60, 300, 1200] as const;
+
+/** Array de números finitos tal cual, o null si no es array de números. */
+function finiteNumberArray(value: unknown): number[] | null {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+  const numbers: number[] = [];
+  for (const item of value) {
+    if (typeof item !== "number" || !Number.isFinite(item)) {
+      return null;
+    }
+    numbers.push(item);
+  }
+  return numbers;
+}
+
+function powerCurveModelFromRaw(raw: unknown): IntervalsPowerCurveModel | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const type = nonEmptyText(raw.type);
+  if (type === null) {
+    return null;
+  }
+  return {
+    type,
+    ftp: finiteNumber(raw.ftp),
+    criticalPower: finiteNumber(raw.criticalPower),
+    wPrime: finiteNumber(raw.wPrime),
+    pMax: finiteNumber(raw.pMax),
+  };
+}
+
+/**
+ * Una curva válida de `raw.list`: exige `secs`/`watts` finitos y alineados
+ * (no vacíos). `wattsPerKg` solo viaja si el upstream trae
+ * `watts_per_kg` alineado y finito; en otro caso, []. Los best-efforts son
+ * coincidencias exactas de segundos (nada interpolado), en el orden de
+ * `POWER_CURVE_BEST_EFFORT_TARGETS`.
+ */
+function toPowerCurve(raw: unknown): IntervalsPowerCurve | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const secs = finiteNumberArray(raw.secs);
+  const watts = finiteNumberArray(raw.watts);
+  if (
+    secs === null ||
+    watts === null ||
+    secs.length === 0 ||
+    secs.length !== watts.length
+  ) {
+    return null;
+  }
+  const wattsPerKgRaw = Array.isArray(raw.watts_per_kg)
+    ? raw.watts_per_kg
+    : raw.wattsPerKg;
+  const wattsPerKgParsed = finiteNumberArray(wattsPerKgRaw);
+  const wattsPerKg =
+    wattsPerKgParsed !== null && wattsPerKgParsed.length === secs.length
+      ? wattsPerKgParsed
+      : [];
+
+  const idRaw = raw.id;
+  const id =
+    typeof idRaw === "string" && idRaw.trim().length > 0
+      ? idRaw.trim()
+      : typeof idRaw === "number" && Number.isFinite(idRaw)
+        ? String(idRaw)
+        : null;
+
+  const bestEfforts: IntervalsPowerCurveBestEffort[] = [];
+  for (const target of POWER_CURVE_BEST_EFFORT_TARGETS) {
+    const index = secs.indexOf(target);
+    if (index < 0) {
+      continue;
+    }
+    const wattsAtIndex = watts[index];
+    if (wattsAtIndex === undefined) {
+      continue;
+    }
+    bestEfforts.push({
+      seconds: target,
+      watts: wattsAtIndex,
+      wattsPerKg: wattsPerKg[index] ?? null,
+    });
+  }
+
+  const models = Array.isArray(raw.powerModels)
+    ? raw.powerModels
+        .map((model) => powerCurveModelFromRaw(model))
+        .filter((model): model is IntervalsPowerCurveModel => model !== null)
+    : [];
+
+  return {
+    id,
+    label: nonEmptyText(raw.label),
+    days: finiteNumber(raw.days),
+    startDate: nonEmptyText(raw.start_date_local),
+    endDate: nonEmptyText(raw.end_date_local),
+    weightKg: finiteNumber(raw.weight),
+    secs,
+    watts,
+    wattsPerKg,
+    models,
+    bestEfforts,
+  };
+}
+
+/** Payload crudo de power-curves -> curvas válidas ([] si no hay ninguna). */
+function toPowerCurves(payload: unknown): IntervalsPowerCurve[] {
+  if (!isRecord(payload) || !Array.isArray(payload.list)) {
+    return [];
+  }
+  const curves: IntervalsPowerCurve[] = [];
+  for (const rawCurve of payload.list) {
+    const curve = toPowerCurve(rawCurve);
+    if (curve !== null) {
+      curves.push(curve);
+    }
+  }
+  return curves;
+}
+
+const ACTIVITY_STREAM_ALLOWLIST = [
+  "time",
+  "watts",
+  "heartrate",
+  "cadence",
+  "altitude",
+  "velocity_smooth",
+  "distance",
+] as const;
+
+const ACTIVITY_STREAM_MAX_POINTS = 1500;
+
+/**
+ * Tipos pedidos (query `types`, coma-separada) intersectados con la
+ * allowlist. Sin parámetro (o vacío tras recortar) se usa la allowlist
+ * por defecto; cualquier tipo fuera de ella (`latlng` incluido) jamás
+ * se devuelve, aunque se pida expresamente.
+ */
+function requestedActivityStreamTypes(
+  types: string | null | undefined,
+): readonly string[] {
+  if (types === null || types === undefined) {
+    return ACTIVITY_STREAM_ALLOWLIST;
+  }
+  const requested = types
+    .split(",")
+    .map((type) => type.trim())
+    .filter((type) => type.length > 0);
+  if (requested.length === 0) {
+    return ACTIVITY_STREAM_ALLOWLIST;
+  }
+  const allowed = new Set<string>(ACTIVITY_STREAM_ALLOWLIST);
+  const selected: string[] = [];
+  for (const type of requested) {
+    if (allowed.has(type) && !selected.includes(type)) {
+      selected.push(type);
+    }
+  }
+  return selected;
+}
+
+function roundStreamValue(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return null;
+  }
+  const rounded = Math.round(value * 100) / 100;
+  return rounded === 0 ? 0 : rounded;
+}
+
+/**
+ * Muestreo a 2 decimales: si el stream supera 1500 puntos se conservan
+ * los índices cada `ceil(n/1500)` más el último; por debajo no se pierde
+ * ningún punto. No finitos (y no numéricos) -> null.
+ */
+function sampleActivityStreamData(
+  data: readonly unknown[],
+): readonly (number | null)[] {
+  if (data.length <= ACTIVITY_STREAM_MAX_POINTS) {
+    return data.map((value) => roundStreamValue(value));
+  }
+  const step = Math.ceil(data.length / ACTIVITY_STREAM_MAX_POINTS);
+  const sampled: (number | null)[] = [];
+  for (let index = 0; index < data.length; index += step) {
+    sampled.push(roundStreamValue(data[index]));
+  }
+  if ((data.length - 1) % step !== 0) {
+    sampled.push(roundStreamValue(data[data.length - 1]));
+  }
+  return sampled;
+}
+
+/**
+ * Streams crudos -> respuesta de la ruta: solo tipos de la allowlist
+ * pedida, muestreados/redondeados. `sourceCount`/`sampledCount` se
+ * refieren al stream incluido más largo (0 si no hay ninguno);
+ * `activityType` es null porque el endpoint de streams no lo trae.
+ */
+function toActivityStreams(
+  activityId: string,
+  rawStreams: readonly IntervalsRawActivityStream[],
+  requestedTypes: readonly string[],
+): IntervalsActivityStreams {
+  const streams: Record<string, readonly (number | null)[]> = {};
+  let sourceCount = 0;
+  let sampledCount = 0;
+  for (const type of requestedTypes) {
+    const raw = rawStreams.find(
+      (stream) =>
+        typeof stream.type === "string" && stream.type.trim() === type,
+    );
+    if (raw === undefined) {
+      continue;
+    }
+    const sampled = sampleActivityStreamData(raw.data);
+    streams[type] = sampled;
+    if (raw.data.length > sourceCount) {
+      sourceCount = raw.data.length;
+      sampledCount = sampled.length;
+    }
+  }
+  return {
+    activityId,
+    activityType: null,
+    streams,
+    sourceCount,
+    sampledCount,
+  };
+}
+
 /**
  * Records del overview (extras opcionales, nunca 5xx): best-efforts de
  * distancia de hasta 5 actividades recientes con stream `distance` + resumen
@@ -588,7 +834,6 @@ export function createIntervalsUseCases(
       const today = now();
       const oldest = toChannelDate(addUtcDays(today, -WINDOW_DAYS));
       const newest = toChannelDate(addUtcDays(today, WINDOW_DAYS));
-      const threshold = toChannelDate(addUtcDays(today, -1));
 
       const [athleteRaw, wellness, activities, eventsRaw, gearRaw] =
         await Promise.all([
@@ -617,7 +862,9 @@ export function createIntervalsUseCases(
         athlete,
         wellness,
         activities,
-        plannedEvents: filterPlannedEvents(eventsRaw, threshold),
+        // Ventana de 90 días (pasados y futuros): se conservan los
+        // eventos con start_date_local >= oldest.
+        plannedEvents: filterPlannedEvents(eventsRaw, oldest),
         extras: {
           gear: mergeGear(gearFromAthlete(athlete), gearRaw),
           records,
@@ -644,6 +891,32 @@ export function createIntervalsUseCases(
         intervals: Array.isArray(intervals) ? intervals : [],
         groups: Array.isArray(groups) ? groups : [],
       };
+    },
+
+    async getPowerCurves(actor) {
+      // Misma resolución que activity-intervals, sin atleta pedido:
+      // fila del usuario; env-demo solo para admin; sin conexión -> 409.
+      const { credential } = await resolveIntervalsCredential(actor, null);
+      const payload = await deps.gateway.fetchAthletePowerCurves(credential);
+      // Payload null (no-200 del gateway) o sin curvas válidas -> [].
+      return { curves: toPowerCurves(payload) };
+    },
+
+    async getActivityStreams(actor, activityId, options) {
+      const id = typeof activityId === "string" ? activityId.trim() : "";
+      if (id.length === 0 || /\s/.test(id)) {
+        throw new IntervalsInvalidRequestError("activityId es obligatorio");
+      }
+      const { credential } = await resolveIntervalsCredential(actor, null);
+      const rawStreams = await deps.gateway.fetchActivityStreams(
+        credential,
+        id,
+      );
+      return toActivityStreams(
+        id,
+        rawStreams,
+        requestedActivityStreamTypes(options?.types),
+      );
     },
   };
 }
