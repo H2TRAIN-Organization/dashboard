@@ -344,7 +344,11 @@ export function IntervalsExtras({
                 {records.map((record, index) => (
                   <tr key={`${record.label}-${record.sport ?? ''}-${index}`}>
                     <td className="px-3 py-2 font-medium text-gray-900">{record.label}</td>
-                    <td className="px-3 py-2 text-gray-700">{record.value}</td>
+                    <td className="px-3 py-2">
+                      <span className="inline-flex items-center rounded-lg border border-amber-300 bg-gradient-to-r from-amber-200 via-yellow-200 to-amber-300 px-2.5 py-1 text-sm font-bold whitespace-nowrap text-amber-900 tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.7),0_1px_2px_rgba(180,83,9,0.18)]">
+                        {record.value}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 text-gray-500">{record.detail?.trim() || '—'}</td>
                     <td className="px-3 py-2 text-gray-500">{record.sport?.trim() || '—'}</td>
                   </tr>
