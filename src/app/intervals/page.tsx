@@ -2,11 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { CalendarDays, Dumbbell, Sparkles, Sun } from 'lucide-react'
+import { BarChart3, CalendarDays, Dumbbell, Sparkles, Sun } from 'lucide-react'
 import IntervalsPersona from '@/components/intervals/IntervalsPersona'
+import IntervalsTodayCard from '@/components/intervals/IntervalsTodayCard'
 import IntervalsWellness from '@/components/intervals/IntervalsWellness'
 import IntervalsActivities from '@/components/intervals/IntervalsActivities'
 import IntervalsPlan from '@/components/intervals/IntervalsPlan'
+import IntervalsTotals from '@/components/intervals/IntervalsTotals'
+import IntervalsPowerProfile from '@/components/intervals/IntervalsPowerProfile'
+import IntervalsCompare from '@/components/intervals/IntervalsCompare'
 import IntervalsExtras from '@/components/intervals/IntervalsExtras'
 import Navigation from '@/components/Navigation'
 import ProtectedRoute from '@/components/ProtectedRoute'
@@ -26,13 +30,22 @@ import type {
   IntervalsWellnessDay,
 } from '@/lib/intervals/types'
 import { deriveUnitsFromAthlete } from '@/lib/intervals/units'
+import { IDEAS_LABELS_EN } from '@/lib/intervals/ideas-labels-en'
 
-type IntervalsSection = 'dayByDay' | 'trainings' | 'planning' | 'extras'
+type IntervalsSection =
+  | 'dayByDay'
+  | 'trainings'
+  | 'planning'
+  | 'totals'
+  | 'extras'
+
+type TotalsTab = 'summary' | 'power' | 'compare'
 
 const SECTION_ICONS = {
   dayByDay: Sun,
   trainings: Dumbbell,
   planning: CalendarDays,
+  totals: BarChart3,
   extras: Sparkles,
 } as const
 
@@ -192,6 +205,7 @@ function IntervalsContent() {
   const { session, loading: sessionLoading } = useSession()
   const sessionKey = sessionScopeKey(session)
   const [section, setSection] = useState<IntervalsSection>('dayByDay')
+  const [totalsTab, setTotalsTab] = useState<TotalsTab>('summary')
   const [revision, setRevision] = useState(0)
   const requestIdRef = useRef(0)
   const sectionPanelRef = useRef<HTMLDivElement>(null)
@@ -267,8 +281,13 @@ function IntervalsContent() {
     dayByDay: t.intervals.dayByDay ?? 'Día a día',
     trainings: t.intervals.trainings ?? 'Entrenamientos',
     planning: t.intervals.planning ?? 'Planificación',
+    totals: isEnglish ? 'Totals' : 'Totales',
     extras: t.intervals.extras ?? 'Extras',
   }
+
+  const totalsTabLabels: Record<TotalsTab, string> = isEnglish
+    ? { summary: 'Summary', power: 'Power', compare: 'Compare' }
+    : { summary: 'Resumen', power: 'Potencia', compare: 'Comparar' }
 
   const current: OverviewState =
     sessionKey !== null && state.ownerSessionKey === sessionKey
@@ -367,10 +386,23 @@ function IntervalsContent() {
           </div>
         )}
 
+        <div className="mb-8 sm:mb-10">
+          <IntervalsTodayCard
+            wellness={data.wellness}
+            activities={data.activities}
+            plannedEvents={data.plannedEvents}
+            labels={isEnglish ? IDEAS_LABELS_EN.today : undefined}
+          />
+        </div>
+
         <IntervalsPersona
           athlete={data.athlete}
           allFields={allFields}
-          labels={t.intervals}
+          labels={
+            isEnglish
+              ? { ...t.intervals, ...IDEAS_LABELS_EN.personaExtras }
+              : t.intervals
+          }
           units={units}
         />
 
@@ -421,14 +453,26 @@ function IntervalsContent() {
           {section === 'dayByDay' && (
             <IntervalsWellness
               days={data.wellness}
-              labels={t.intervals}
+              activities={data.activities}
+              labels={
+                isEnglish
+                  ? { ...t.intervals, ...IDEAS_LABELS_EN.wellnessExtras }
+                  : t.intervals
+              }
               units={units}
             />
           )}
           {section === 'trainings' && (
             <IntervalsActivities
               activities={data.activities}
-              labels={t.intervals}
+              labels={
+                isEnglish
+                  ? { ...t.intervals, ...IDEAS_LABELS_EN.activitiesExtras }
+                  : t.intervals
+              }
+              analysisLabels={
+                isEnglish ? IDEAS_LABELS_EN.activityAnalysis : undefined
+              }
               units={units}
             />
           )}
@@ -437,15 +481,77 @@ function IntervalsContent() {
               events={data.plannedEvents}
               activities={data.activities}
               wellnessDays={data.wellness}
-              labels={t.intervals}
+              labels={
+                isEnglish
+                  ? { ...t.intervals, ...IDEAS_LABELS_EN.planExtras }
+                  : t.intervals
+              }
               units={units}
             />
+          )}
+          {section === 'totals' && (
+            <div>
+              <div
+                className="mb-4 flex flex-wrap items-center justify-center gap-2 px-1 pt-1"
+                role="tablist"
+                aria-label={sectionLabels.totals}
+              >
+                {(Object.keys(totalsTabLabels) as TotalsTab[]).map((key) => {
+                  const selected = totalsTab === key
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setTotalsTab(key)}
+                      className={
+                        selected
+                          ? 'rounded-full bg-gradient-to-r from-blue-600 to-blue-500 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-blue-500/30 transition-all duration-300 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
+                          : 'rounded-full border border-gray-200/70 bg-white/90 px-4 py-2 text-sm font-semibold text-blue-900 shadow-sm backdrop-blur-xl transition-all duration-300 hover:scale-105 hover:border-blue-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2'
+                      }
+                    >
+                      {totalsTabLabels[key]}
+                    </button>
+                  )
+                })}
+              </div>
+
+              {totalsTab === 'summary' && (
+                <IntervalsTotals
+                  activities={data.activities}
+                  athlete={data.athlete}
+                  units={units}
+                  labels={isEnglish ? IDEAS_LABELS_EN.totals : undefined}
+                />
+              )}
+              {totalsTab === 'power' && (
+                <IntervalsPowerProfile
+                  units={units}
+                  labels={
+                    isEnglish ? IDEAS_LABELS_EN.powerProfile : undefined
+                  }
+                />
+              )}
+              {totalsTab === 'compare' && (
+                <IntervalsCompare
+                  activities={data.activities}
+                  wellnessDays={data.wellness}
+                  units={units}
+                  labels={isEnglish ? IDEAS_LABELS_EN.compare : undefined}
+                />
+              )}
+            </div>
           )}
           {section === 'extras' && (
             <IntervalsExtras
               extras={data.extras}
               activities={data.activities}
-              labels={t.intervals}
+              labels={
+                isEnglish
+                  ? { ...t.intervals, ...IDEAS_LABELS_EN.extrasExtras }
+                  : t.intervals
+              }
               units={units}
             />
           )}
