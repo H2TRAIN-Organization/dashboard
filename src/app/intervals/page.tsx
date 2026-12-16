@@ -420,7 +420,7 @@ export default function IntervalsPage() {
 
         <Navigation title={t.navigation.intervals} showBackButton={true} />
 
-        <main className="relative z-10 mx-auto max-w-7xl px-3 py-6 sm:px-4 lg:px-8 lg:py-10">
+        <main className="intervals-scroll-scope relative z-10 mx-auto max-w-7xl px-3 py-6 sm:px-4 lg:px-8 lg:py-10">
           <RoleGuard requiredPermission="view_data">
             <IntervalsContent />
           </RoleGuard>

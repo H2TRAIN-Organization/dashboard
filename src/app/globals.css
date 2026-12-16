@@ -232,3 +232,38 @@ input::placeholder {
     @apply font-sans;
   }
 }
+
+/* Barras de desplazamiento solo en la vista Intervals (clase raíz del main):
+   finas (6px) y azules, sin afectar a Navigation ni al resto de vistas. */
+.intervals-scroll-scope,
+.intervals-scroll-scope * {
+  scrollbar-width: thin;
+  scrollbar-color: #93c5fd transparent;
+}
+
+.intervals-scroll-scope::-webkit-scrollbar,
+.intervals-scroll-scope *::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.intervals-scroll-scope::-webkit-scrollbar-track,
+.intervals-scroll-scope *::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.intervals-scroll-scope::-webkit-scrollbar-thumb,
+.intervals-scroll-scope *::-webkit-scrollbar-thumb {
+  background: #bfdbfe;
+  border-radius: 999px;
+}
+
+.intervals-scroll-scope::-webkit-scrollbar-thumb:hover,
+.intervals-scroll-scope *::-webkit-scrollbar-thumb:hover {
+  background: #60a5fa;
+}
+
+.intervals-scroll-scope::-webkit-scrollbar-corner,
+.intervals-scroll-scope *::-webkit-scrollbar-corner {
+  background: transparent;
+}
