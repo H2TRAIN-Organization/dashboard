@@ -133,6 +133,9 @@ intervals: {
     steps?: string
     weight?: string
     weightUnit?: string
+    weightUnitLb?: string
+    heightUnitIn?: string
+    distanceMi?: string
     spO2?: string
     spo2?: string
     respiration?: string
@@ -1124,6 +1127,9 @@ export const translations: Record<Language, Translations> = {
       steps: 'Pasos',
       weight: 'Peso',
       weightUnit: 'kg',
+      weightUnitLb: 'lb',
+      heightUnitIn: 'in',
+      distanceMi: 'Distancia (mi)',
       spO2: 'SpO2',
       spo2: 'SpO2',
       respiration: 'Respiración',
@@ -2094,6 +2100,9 @@ export const translations: Record<Language, Translations> = {
       steps: 'Steps',
       weight: 'Weight',
       weightUnit: 'kg',
+      weightUnitLb: 'lb',
+      heightUnitIn: 'in',
+      distanceMi: 'Distance (mi)',
       spO2: 'SpO2',
       spo2: 'SpO2',
       respiration: 'Respiration',

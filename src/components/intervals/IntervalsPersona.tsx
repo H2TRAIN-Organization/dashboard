@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import type { ComponentType } from 'react'
 import {
   Activity,
   Bike,
@@ -8,7 +9,6 @@ import {
   ChevronDown,
   Clock,
   Dumbbell,
-  Footprints,
   Gauge,
   Info,
   MapPin,
@@ -20,6 +20,7 @@ import {
   Waves,
 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { RunningPersonIcon } from '@/components/intervals/activity-type-icons'
 import { Pagination } from '@/components/intervals/Pagination'
 import type { PaginationLabels } from '@/components/intervals/Pagination'
 import type {
@@ -29,6 +30,16 @@ import type {
   IntervalsSportSettings,
   IntervalsZone,
 } from '@/lib/intervals/types'
+import {
+  convertHeight,
+  convertWeight,
+  deriveUnitsFromAthlete,
+  formatPaceFromSecondsPerKm,
+  formatPaceFromSpeed,
+  METRIC_UNITS,
+  resolvePaceKind,
+} from '@/lib/intervals/units'
+import type { IntervalsUnits, PaceKind } from '@/lib/intervals/units'
 
 export interface IntervalsPersonaLabels {
   sportSettingsTitle: string
@@ -80,6 +91,10 @@ export interface IntervalsPersonaLabels {
   metricWPrime: string
   locale?: string
   hrUnit?: string
+  /** Sufijo de peso imperial (T32); el métrico sigue siendo 'kg'. */
+  weightUnitLb?: string
+  /** Sufijo de altura imperial (T32); el métrico sigue siendo 'cm'. */
+  heightUnitIn?: string
 }
 
 export interface IntervalsPersonaProps {
@@ -91,6 +106,14 @@ export interface IntervalsPersonaProps {
   allFields?: IntervalsFieldRow[]
   /** Textos visibles; los que falten usan los defaults en español de abajo. */
   labels?: Partial<IntervalsLabels & IntervalsPersonaLabels>
+  /**
+   * Unidades de visualización. La página manda: si viene, se usa tal cual.
+   * Si no viene, se derivan del propio `athlete` con
+   * `deriveUnitsFromAthlete` (un atleta métrico o sin preferencias
+   * reconocidas obtiene `METRIC_UNITS`, salida idéntica a la histórica).
+   * La API siempre da valores métricos; aquí solo se convierten al pintar.
+   */
+  units?: IntervalsUnits
 }
 
 const EMPTY_VALUE = '—'
@@ -151,6 +174,8 @@ const DEFAULT_PERSONA_LABELS: IntervalsPersonaLabels = {
   metricWPrime: "W'",
   locale: 'es-ES',
   hrUnit: 'lpm',
+  weightUnitLb: 'lb',
+  heightUnitIn: 'in',
 }
 
 const ZONE_COLORS = [
@@ -174,6 +199,7 @@ const BASIC_FIELD_DEFS: Array<{ key: string; group: string }> = [
   { key: 'sex', group: 'Datos personales' },
   { key: 'icu_date_of_birth', group: 'Datos personales' },
   { key: 'weight', group: 'Medidas' },
+  { key: 'icu_weight', group: 'Medidas' },
   { key: 'height', group: 'Medidas' },
   { key: 'country', group: 'Ubicación' },
   { key: 'city', group: 'Ubicación' },
@@ -192,6 +218,31 @@ function formatNumber(
   return new Intl.NumberFormat(locale ?? DEFAULT_PERSONA_LABELS.locale, {
     maximumFractionDigits,
   }).format(value)
+}
+
+/**
+ * Número finito desde un valor de la API: acepta número o string numérico
+ * (tras trim, con punto o coma decimal). Cualquier otra cosa es null.
+ */
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  if (typeof value === 'string') {
+    const cleaned = value.trim().replace(/\s+/g, '')
+    if (!/^[+-]?\d+(?:[.,]\d+)?$/.test(cleaned)) return null
+    const parsed = Number(cleaned.replace(',', '.'))
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
+/**
+ * Peso del atleta: `weight` si viene; si no, `icu_weight` (perfil real:
+ * `weight: null` con `icu_weight: 76.0` presente).
+ */
+function resolveAthleteWeight(athlete: IntervalsAthlete): number | null {
+  return toFiniteNumber(athlete.weight) ?? toFiniteNumber(athlete.icu_weight) ?? null
 }
 
 /** Valor crudo de un campo (cualquier tipo de la API) listo para pintar. */
@@ -233,18 +284,43 @@ function formatSex(
 }
 
 /**
- * Ritmo umbral de Intervals: segundos por km si es >= 60 (p. ej. 300 →
- * "5:00 /km"); si fuera m/s se muestra tal cual con su unidad.
+ * Ritmo umbral / de zonas de Intervals.
+ *
+ * La API da el ritmo de carrera en segundos por km si es >= 60 (p. ej.
+ * 300 → "5:00 /km"); si fuera m/s (< 60) se muestra tal cual con su unidad
+ * en métrico. Vía `units.ts` (T32): en imperial el ritmo por distancia se
+ * convierte a min/milla; en métrico la salida es la histórica.
+ *
+ * Natación (`paceKind === 'swim_secs_100m'`, `pace_units: 'SECS_100M'` de
+ * la API): se deja EXACTAMENTE como estaba —los valores ya vienen en
+ * segundos/100 m y convertirlos a min/milla o /100 yd no estaba en
+ * alcance—, así que esta rama conserva el formato anterior incluso en
+ * imperial. Ver el riesgo documentado en `units.ts`.
  */
-function formatPace(value: number, locale?: string): string {
+function formatPace(
+  value: number,
+  locale?: string,
+  units: IntervalsUnits = METRIC_UNITS,
+  paceKind: PaceKind = 'run',
+): string {
   if (!Number.isFinite(value)) return EMPTY_VALUE
-  if (value >= 60) {
-    const totalSeconds = Math.round(value)
-    const minutes = Math.floor(totalSeconds / 60)
-    const seconds = totalSeconds % 60
-    return `${minutes}:${String(seconds).padStart(2, '0')} /km`
+  if (paceKind === 'swim_secs_100m') {
+    if (value >= 60) {
+      const totalSeconds = Math.round(value)
+      const minutes = Math.floor(totalSeconds / 60)
+      const seconds = totalSeconds % 60
+      return `${minutes}:${String(seconds).padStart(2, '0')} /km`
+    }
+    return `${formatNumber(value, 2, locale)} m/s`
   }
-  return `${formatNumber(value, 2, locale)} m/s`
+  if (value >= 60) {
+    return formatPaceFromSecondsPerKm(value, units, 'run', locale)
+  }
+  // Valor en m/s: en métrico se pinta tal cual (histórico); en imperial
+  // se expresa como ritmo por milla.
+  return units.distance === 'mi'
+    ? formatPaceFromSpeed(value, units, 'run', locale)
+    : formatPaceFromSpeed(value, units, 'speed_ms', locale)
 }
 
 interface BirthInfo {
@@ -252,16 +328,12 @@ interface BirthInfo {
   age: number | null
 }
 
-function parseBirthDate(
-  value: string | null | undefined,
+function buildBirthInfo(
+  year: number,
+  month: number,
+  day: number,
   locale?: string,
 ): BirthInfo | null {
-  if (!value) return null
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value)
-  if (!match) return null
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
   const date = new Date(year, month - 1, day)
   if (
     date.getFullYear() !== year ||
@@ -286,6 +358,56 @@ function parseBirthDate(
   }
 }
 
+function birthInfoFromDate(
+  date: Date,
+  useUtc: boolean,
+  locale?: string,
+): BirthInfo | null {
+  if (!Number.isFinite(date.getTime())) return null
+  const year = useUtc ? date.getUTCFullYear() : date.getFullYear()
+  const month = (useUtc ? date.getUTCMonth() : date.getMonth()) + 1
+  const day = useUtc ? date.getUTCDate() : date.getDate()
+  return buildBirthInfo(year, month, day, locale)
+}
+
+/** Timestamp epoch (segundos si es < 1e11, milisegundos si no). */
+function birthInfoFromTimestamp(
+  value: number,
+  locale?: string,
+): BirthInfo | null {
+  // Umbral anti año-suelto (p. ej. 1992): un epoch de nacimiento plausible
+  // está muy por encima de 1e6 en segundos o milisegundos.
+  if (!Number.isFinite(value) || Math.abs(value) < 1_000_000) return null
+  const ms = Math.abs(value) < 1e11 ? value * 1000 : value
+  return birthInfoFromDate(new Date(ms), true, locale)
+}
+
+/**
+ * Fecha de nacimiento de la API. Formatos aceptados: 'YYYY-MM-DD' (y
+ * 'YYYY/MM/DD'), ISO con hora ('1992-04-18T00:00:00Z', con o sin zona) y
+ * timestamp numérico (número o string numérico, en segundos o ms).
+ */
+function parseBirthDate(
+  value: string | number | null | undefined,
+  locale?: string,
+): BirthInfo | null {
+  if (value === null || value === undefined) return null
+  if (typeof value === 'number') return birthInfoFromTimestamp(value, locale)
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) {
+    return birthInfoFromTimestamp(Number(trimmed), locale)
+  }
+  const match = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s].*)?$/.exec(trimmed)
+  if (match) {
+    return buildBirthInfo(Number(match[1]), Number(match[2]), Number(match[3]), locale)
+  }
+  const parsed = new Date(trimmed)
+  if (!Number.isFinite(parsed.getTime())) return null
+  const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed)
+  return birthInfoFromDate(parsed, hasTimezone, locale)
+}
+
 function getInitials(name: string, fallbackId?: string): string {
   const words = name.trim().split(/\s+/).filter(Boolean)
   if (words.length > 0) {
@@ -298,23 +420,27 @@ function getInitials(name: string, fallbackId?: string): string {
   return fallback ? fallback.slice(0, 2).toUpperCase() : '?'
 }
 
-/** La API guarda la altura en cm, pero se tolera que venga en metros. */
-function heightToCm(height: number | null | undefined): number | null {
-  if (height === null || height === undefined || !Number.isFinite(height)) {
-    return null
-  }
-  if (height <= 0) return null
-  return height < 3 ? height * 100 : height
+/**
+ * La API guarda la altura en cm, pero se tolera que venga en metros (< 3) o
+ * como string numérico ('178', '1.78', '1,78') tras trim.
+ */
+function heightToCm(
+  height: number | string | null | undefined,
+): number | null {
+  const value = toFiniteNumber(height)
+  if (value === null || value <= 0) return null
+  return value < 3 ? value * 100 : value
 }
 
 function computeBmi(
-  weight: number | null | undefined,
-  height: number | null | undefined,
+  weight: number | string | null | undefined,
+  height: number | string | null | undefined,
 ): number | null {
+  const weightValue = toFiniteNumber(weight)
   const heightCm = heightToCm(height)
-  if (!weight || !heightCm || weight <= 0) return null
+  if (!weightValue || !heightCm || weightValue <= 0) return null
   const heightMeters = heightCm / 100
-  return weight / (heightMeters * heightMeters)
+  return weightValue / (heightMeters * heightMeters)
 }
 
 function sportCode(settings: IntervalsSportSettings): string | undefined {
@@ -345,7 +471,13 @@ function sportLabel(
   return labels.sportNoType
 }
 
-function sportIcon(code: string | undefined): LucideIcon {
+/** Icono de deporte: lucide en general, RunningPersonIcon para correr. */
+type SportIconComponent = ComponentType<{
+  className?: string
+  'aria-hidden'?: boolean | 'true' | 'false'
+}>
+
+function sportIcon(code: string | undefined): SportIconComponent {
   switch (code) {
     case 'Ride':
     case 'VirtualRide':
@@ -353,7 +485,8 @@ function sportIcon(code: string | undefined): LucideIcon {
       return Bike
     case 'Run':
     case 'VirtualRun':
-      return Footprints
+    case 'TrailRun':
+      return RunningPersonIcon
     case 'Swim':
       return Waves
     case 'Walk':
@@ -376,6 +509,8 @@ interface SportMetric {
 function buildSportMetrics(
   settings: IntervalsSportSettings,
   labels: IntervalsPersonaLabels = DEFAULT_PERSONA_LABELS,
+  units: IntervalsUnits = METRIC_UNITS,
+  paceKind: PaceKind = 'run',
 ): SportMetric[] {
   const metrics: SportMetric[] = []
   const hrUnit = labels.hrUnit ?? DEFAULT_PERSONA_LABELS.hrUnit
@@ -411,7 +546,7 @@ function buildSportMetrics(
     metrics.push({
       key: 'threshold_pace',
       label: labels.metricThresholdPace,
-      value: formatPace(settings.threshold_pace, labels.locale),
+      value: formatPace(settings.threshold_pace, labels.locale, units, paceKind),
     })
   }
   if (settings.w_prime != null) {
@@ -551,7 +686,7 @@ type PageEntry =
   | { type: 'group'; group: string }
   | { type: 'field'; row: IntervalsFieldRow; group: string }
 
-export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPersonaProps) {
+export function IntervalsPersona({ athlete, allFields, labels, units }: IntervalsPersonaProps) {
   const [query, setQuery] = useState('')
   // Pagination trabaja en base 0 (0 = primera página).
   const [page, setPage] = useState(0)
@@ -641,6 +776,8 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
       metricWPrime: labels?.metricWPrime || DEFAULT_PERSONA_LABELS.metricWPrime,
       locale: labels?.locale || DEFAULT_PERSONA_LABELS.locale,
       hrUnit: labels?.hrUnit || DEFAULT_PERSONA_LABELS.hrUnit,
+      weightUnitLb: labels?.weightUnitLb || DEFAULT_PERSONA_LABELS.weightUnitLb,
+      heightUnitIn: labels?.heightUnitIn || DEFAULT_PERSONA_LABELS.heightUnitIn,
     }),
     [labels],
   )
@@ -650,7 +787,11 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
       BASIC_FIELD_DEFS.map((def) => ({
         key: def.key,
         group: def.group,
-        value: formatRawValue(athlete[def.key], personaLabels),
+        // La fila `weight` usa el peso resuelto (weight ?? icu_weight).
+        value: formatRawValue(
+          def.key === 'weight' ? resolveAthleteWeight(athlete) : athlete[def.key],
+          personaLabels,
+        ),
       })),
     [athlete, personaLabels],
   )
@@ -722,8 +863,15 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
       .filter(Boolean)
       .join(' · ') || EMPTY_VALUE
   const birth = parseBirthDate(athlete.icu_date_of_birth, personaLabels.locale)
-  const bmi = computeBmi(athlete.weight, athlete.height)
+  const athleteWeight = resolveAthleteWeight(athlete)
+  // La página manda: si no pasa `units`, se derivan del propio atleta.
+  const effectiveUnits = units ?? deriveUnitsFromAthlete(athlete)
+  // El IMC se calcula siempre con kg/m (valores crudos de la API) y se
+  // muestra igual; solo cambia la unidad pintada del peso/altura.
+  const bmi = computeBmi(athleteWeight, athlete.height)
   const heightCm = heightToCm(athlete.height)
+  const displayWeight = convertWeight(athleteWeight, effectiveUnits)
+  const displayHeight = convertHeight(heightCm, effectiveUnits)
   const bio = athlete.bio?.trim() || null
 
   const kpis: PersonaKpi[] = [
@@ -732,8 +880,12 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
       label: personaLabels.weightLabel,
       icon: Scale,
       value:
-        athlete.weight != null
-          ? `${formatNumber(athlete.weight, 1, personaLabels.locale)} kg`
+        displayWeight != null
+          ? `${formatNumber(displayWeight.value, 1, personaLabels.locale)} ${
+              displayWeight.unit === 'lb'
+                ? personaLabels.weightUnitLb ?? DEFAULT_PERSONA_LABELS.weightUnitLb
+                : 'kg'
+            }`
           : EMPTY_VALUE,
     },
     {
@@ -741,8 +893,12 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
       label: personaLabels.heightLabel,
       icon: Ruler,
       value:
-        heightCm != null
-          ? `${formatNumber(heightCm, 1, personaLabels.locale)} cm`
+        displayHeight != null
+          ? `${formatNumber(displayHeight.value, 1, personaLabels.locale)} ${
+              displayHeight.unit === 'in'
+                ? personaLabels.heightUnitIn ?? DEFAULT_PERSONA_LABELS.heightUnitIn
+                : 'cm'
+            }`
           : EMPTY_VALUE,
     },
     {
@@ -772,7 +928,12 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
     {
       key: 'dob',
       label: personaLabels.birthDateLabel,
-      value: birth?.formatted ?? athlete.icu_date_of_birth ?? EMPTY_VALUE,
+      value:
+        birth?.formatted ??
+        (typeof athlete.icu_date_of_birth === 'string' &&
+        athlete.icu_date_of_birth.trim()
+          ? athlete.icu_date_of_birth
+          : EMPTY_VALUE),
     },
     {
       key: 'timezone',
@@ -1022,7 +1183,13 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
               const label = sportLabel(settings, personaLabels)
               const code = sportCode(settings)
               const SportIcon = sportIcon(code)
-              const metrics = buildSportMetrics(settings, personaLabels)
+              // `pace_units` por deporte de la API (no tipado en el
+              // contrato): 'MINS_KM' run, 'SECS_100M' swim, null ride.
+              const paceKind = resolvePaceKind(
+                (settings as { pace_units?: unknown }).pace_units,
+                code,
+              )
+              const metrics = buildSportMetrics(settings, personaLabels, effectiveUnits, paceKind)
               const subtitle =
                 settings.types && settings.types.length > 0
                   ? settings.types.join(' · ')
@@ -1101,7 +1268,9 @@ export function IntervalsPersona({ athlete, allFields, labels }: IntervalsPerson
                         title={personaLabels.paceZonesTitle}
                         zones={settings.pace_zones}
                         names={settings.pace_zone_names}
-                        formatValue={(value) => formatPace(value, personaLabels.locale)}
+                        formatValue={(value) =>
+                          formatPace(value, personaLabels.locale, effectiveUnits, paceKind)
+                        }
                         zoneFallbackPrefix={personaLabels.zoneFallbackPrefix}
                         zonesCountSuffix={personaLabels.zonesCountSuffix}
                       />

@@ -35,6 +35,8 @@ import {
 import Pagination from '@/components/intervals/Pagination'
 import type { PaginationLabels } from '@/components/intervals/Pagination'
 import type { IntervalsLabels, IntervalsWellnessDay } from '@/lib/intervals/types'
+import { convertWeight, METRIC_UNITS } from '@/lib/intervals/units'
+import type { IntervalsUnits } from '@/lib/intervals/units'
 
 const PAGE_SIZE = 15
 const CHART_DAYS = 30
@@ -65,6 +67,8 @@ export interface IntervalsWellnessLabels {
   steps?: string
   weight?: string
   weightUnit?: string
+  /** Sufijo de peso imperial (T32); solo se usa con `units.weight === 'lb'`. */
+  weightUnitLb?: string
   spO2?: string
   spo2?: string
   respiration?: string
@@ -79,6 +83,11 @@ export interface IntervalsWellnessLabels {
 export interface IntervalsWellnessProps {
   days: IntervalsWellnessDay[]
   labels?: Partial<IntervalsLabels> & IntervalsWellnessLabels
+  /**
+   * Unidades de visualización (T32). Por defecto `METRIC_UNITS`: la API
+   * da el peso en kg y, sin prop, se pinta tal cual (salida histórica).
+   */
+  units?: IntervalsUnits
 }
 
 interface AtlCtlPoint {
@@ -145,7 +154,7 @@ function hrvOf(day: IntervalsWellnessDay): number | null {
  * (15 días por página, más recientes primero). Los valores ausentes se
  * muestran como "—".
  */
-export default function IntervalsWellness({ days, labels }: IntervalsWellnessProps) {
+export default function IntervalsWellness({ days, labels, units = METRIC_UNITS }: IntervalsWellnessProps) {
   // Página en base 0, como espera `Pagination` (0 = primera página).
   const [page, setPage] = useState(0)
 
@@ -169,6 +178,7 @@ export default function IntervalsWellness({ days, labels }: IntervalsWellnessPro
     steps: labels?.steps ?? 'Pasos',
     weight: labels?.weight ?? 'Peso',
     weightUnit: labels?.weightUnit ?? 'kg',
+    weightUnitLb: labels?.weightUnitLb ?? 'lb',
     spO2: labels?.spO2 ?? labels?.spo2 ?? 'SpO2',
     respiration: labels?.respiration ?? 'Respiración',
     atl: labels?.atl ?? 'ATL',
@@ -279,8 +289,12 @@ export default function IntervalsWellness({ days, labels }: IntervalsWellnessPro
       iconGradient: 'from-amber-500 to-amber-600',
       accent: 'text-amber-600',
       title: t.weight,
-      value:
-        latest?.weight != null ? `${formatNumber(latest.weight, 1, locale)} ${t.weightUnit}` : MISSING,
+      value: (() => {
+        const displayWeight = convertWeight(latest?.weight, units)
+        if (displayWeight === null) return MISSING
+        const unit = displayWeight.unit === 'lb' ? t.weightUnitLb : t.weightUnit
+        return `${formatNumber(displayWeight.value, 1, locale)} ${unit}`
+      })(),
     },
   ]
 
@@ -308,7 +322,19 @@ export default function IntervalsWellness({ days, labels }: IntervalsWellnessPro
     { key: 'fatigue', label: t.fatigue, render: (day) => formatAuto(day.fatigue, locale) },
     { key: 'soreness', label: t.soreness, render: (day) => formatAuto(day.soreness, locale) },
     { key: 'steps', label: t.steps, render: (day) => formatNumber(day.steps, 0, locale) },
-    { key: 'weight', label: t.weight, render: (day) => formatNumber(day.weight, 1, locale) },
+    {
+      key: 'weight',
+      label: t.weight,
+      // En métrico la celda queda sin sufijo, como históricamente; en
+      // imperial se convierte a lb y se añade el sufijo para no mostrar
+      // un número ambiguo bajo el mismo encabezado "Peso".
+      render: (day) => {
+        const displayWeight = convertWeight(day.weight, units)
+        if (displayWeight === null) return MISSING
+        const formatted = formatNumber(displayWeight.value, 1, locale)
+        return displayWeight.unit === 'lb' ? `${formatted} ${t.weightUnitLb}` : formatted
+      },
+    },
     { key: 'spO2', label: t.spO2, render: (day) => formatNumber(day.spO2, 0, locale) },
     {
       key: 'respiration',

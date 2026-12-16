@@ -2,8 +2,11 @@
 
 import { Fragment, useId, useMemo, useState } from "react";
 import { ChevronDown, Search } from "lucide-react";
+import { ActivityTypeIcon } from "@/components/intervals/activity-type-icons";
 import Pagination, { type PaginationLabels } from "@/components/intervals/Pagination";
 import type { IntervalsActivity, IntervalsLabels } from "@/lib/intervals/types";
+import { METRIC_UNITS, metersToKmOrMi } from "@/lib/intervals/units";
+import type { IntervalsUnits } from "@/lib/intervals/units";
 
 const EMPTY = "—";
 const ALL_TYPES = "__all__";
@@ -33,6 +36,8 @@ export interface ActivitySpecificLabels {
   type: string;
   duration: string;
   distanceKm: string;
+  /** Encabezado de distancia en millas (T32); solo con `units.distance === 'mi'`. */
+  distanceMi?: string;
   averageHr: string;
   averagePower: string;
   trainingLoad: string;
@@ -51,11 +56,18 @@ export interface ActivitySpecificLabels {
   locale?: string;
 }
 
-type ResolvedActivityLabels = ActivitySpecificLabels;
+type ResolvedActivityLabels = ActivitySpecificLabels & { distanceMi: string };
 
 export interface IntervalsActivitiesProps {
   activities: IntervalsActivity[];
   labels?: Partial<IntervalsLabels> & Partial<ActivitySpecificLabels>;
+  /**
+   * Unidades de visualización (T32). Por defecto `METRIC_UNITS`: la API
+   * da la distancia en metros y, sin prop, la tabla la muestra en km
+   * con 2 decimales, como históricamente. El detalle no muestra
+   * distancias (solo tiempos de zona y %).
+   */
+  units?: IntervalsUnits;
 }
 
 function isFiniteNumber(value: number | null | undefined): value is number {
@@ -98,12 +110,18 @@ function formatZoneTime(totalSeconds: number): string {
   return `${Math.floor(seconds / 60)}:${pad2(seconds % 60)}`;
 }
 
-function formatDistanceKm(
+/**
+ * Distancia en metros (API) → km o millas según `units`, siempre con
+ * 2 decimales como el histórico en km. Sin unidades: métrico.
+ */
+function formatDistanceValue(
   distanceMeters: number | null | undefined,
+  units: IntervalsUnits,
   locale?: string,
 ): string {
-  if (!isFiniteNumber(distanceMeters)) return EMPTY;
-  return formatDecimal(distanceMeters / 1000, 2, locale);
+  const converted = metersToKmOrMi(distanceMeters, units);
+  if (converted === null) return EMPTY;
+  return formatDecimal(converted.value, 2, locale);
 }
 
 function formatDate(value: string | null | undefined, locale?: string): string {
@@ -130,6 +148,10 @@ function normalizeText(value: string): string {
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
     .trim();
+}
+
+function activityDetailId(id: string): string {
+  return `intervals-activity-${id}-detail`;
 }
 
 function startTimestamp(activity: IntervalsActivity): number {
@@ -303,7 +325,7 @@ function ActivityDetail({
   );
 }
 
-export function IntervalsActivities({ activities, labels }: IntervalsActivitiesProps) {
+export function IntervalsActivities({ activities, labels, units = METRIC_UNITS }: IntervalsActivitiesProps) {
   const [search, setSearch] = useState("");
   const [selectedType, setSelectedType] = useState(ALL_TYPES);
   // Pagination (T2) trabaja en base 0: página inicial = 0.
@@ -329,6 +351,7 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
     type: labels?.type ?? "Tipo",
     duration: labels?.duration ?? "Duración",
     distanceKm: labels?.distanceKm ?? "Distancia (km)",
+    distanceMi: labels?.distanceMi ?? "Distancia (mi)",
     averageHr: labels?.averageHr ?? "FC media (lpm)",
     averagePower: labels?.averagePower ?? "Potencia media (W)",
     trainingLoad: labels?.trainingLoad ?? "Carga de entrenamiento",
@@ -346,6 +369,10 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
     zone: labels?.zone ?? "Z",
     locale,
   };
+
+  // En imperial manda `distanceMi` aunque el llamante traiga
+  // `distanceKm`: ese texto promete km y la columna pasa a millas.
+  const distanceHeader = units.distance === "mi" ? t.distanceMi : t.distanceKm;
 
   // Solo se reenvían las claves realmente aportadas: Pagination (T2) ya
   // define sus defaults en español y un `undefined` explícito los taparía.
@@ -405,15 +432,31 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
   }
 
   function toggleExpanded(id: string) {
+    const willExpand = !expandedIds.has(id);
     setExpandedIds((current) => {
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
+    if (willExpand) {
+      // La fila de detalle es in-flow tras su fila dentro del contenedor
+      // `overflow-x-auto`: al montarse empuja el contenido siguiente y el
+      // scroll del contenedor/página hace que parezca crecer hacia arriba,
+      // quedando el detalle fuera de pantalla. Tras el commit (doble rAF),
+      // se desplaza lo mínimo para que el detalle se despliegue hacia
+      // abajo y quede visible, sin mover el foco del botón.
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          document
+            .getElementById(activityDetailId(id))
+            ?.scrollIntoView({ block: "nearest" });
+        });
+      });
+    }
   }
 
-  const columnCount = 11;
+  const columnCount = 12;
 
   return (
     <section
@@ -466,9 +509,12 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[980px] text-sm">
+        <table className="w-full min-w-[1020px] text-sm">
           <thead>
             <tr className="border-b border-gray-200/80 text-left text-xs tracking-wide text-gray-500 uppercase">
+              <th scope="col" aria-label={t.activityType} className="px-2 py-2 font-semibold">
+                <span className="sr-only">{t.activityType}</span>
+              </th>
               <th scope="col" className="px-2 py-2 font-semibold">
                 {t.date}
               </th>
@@ -482,7 +528,7 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
                 {t.duration}
               </th>
               <th scope="col" className="px-2 py-2 text-right font-semibold">
-                {t.distanceKm}
+                {distanceHeader}
               </th>
               <th scope="col" className="px-2 py-2 text-right font-semibold">
                 {t.averageHr}
@@ -514,8 +560,10 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
             ) : (
               pageItems.map((activity) => {
                 const expanded = expandedIds.has(activity.id);
-                const detailId = `intervals-activity-${activity.id}-detail`;
-                const displayType = activity.type?.trim() || activity.sub_type?.trim() || EMPTY;
+                const detailId = activityDetailId(activity.id);
+                const effectiveType =
+                  activity.type?.trim() || activity.sub_type?.trim() || undefined;
+                const displayType = effectiveType ?? EMPTY;
                 const showSubType =
                   activity.type?.trim() &&
                   activity.sub_type?.trim() &&
@@ -523,6 +571,9 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
                 return (
                   <Fragment key={activity.id}>
                     <tr className="border-b border-gray-100 align-top hover:bg-slate-50/70">
+                      <td className="px-2 py-3 text-gray-500">
+                        <ActivityTypeIcon type={effectiveType} className="size-5" />
+                      </td>
                       <td className="px-2 py-3 whitespace-nowrap text-gray-700 tabular-nums">
                         {formatDate(activity.start_date_local ?? activity.start_date, t.locale)}
                       </td>
@@ -539,7 +590,7 @@ export function IntervalsActivities({ activities, labels }: IntervalsActivitiesP
                         {formatDuration(activity.moving_time)}
                       </td>
                       <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
-                        {formatDistanceKm(activity.distance, t.locale)}
+                        {formatDistanceValue(activity.distance, units, t.locale)}
                       </td>
                       <td className="px-2 py-3 text-right whitespace-nowrap text-gray-700 tabular-nums">
                         {formatInt(activity.average_heartrate, t.locale)}

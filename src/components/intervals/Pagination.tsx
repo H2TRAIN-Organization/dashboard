@@ -8,7 +8,8 @@ import {
   ChevronsLeft,
   ChevronsRight,
 } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { cn } from 'cn'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Select } from '@/components/ui/select'
 
 /** Textos visibles y accesibles de la paginación (defaults en español). */
@@ -180,6 +181,7 @@ export function Pagination({
 
         <form
           onSubmit={handleJumpSubmit}
+          noValidate
           className="flex items-center gap-2"
         >
           <label
@@ -202,16 +204,23 @@ export function Pagination({
             />
             {resolvedLabels.of} {totalPages}
           </label>
-          <Button
-            type="submit"
-            variant="secondary"
-            size="icon"
-            className="h-9 w-9"
+          {/* Botón nativo: el clic commitea el borrador sin depender del
+              submit del form; Enter sigue entrando por `onSubmit`. */}
+          <button
+            type="button"
+            onClick={() => commitJump(pageInputValue)}
+            className={cn(
+              buttonVariants({
+                variant: 'secondary',
+                size: 'icon',
+                className: 'h-9 w-9',
+              }),
+            )}
             aria-label={resolvedLabels.page}
             title={resolvedLabels.page}
           >
             <ArrowRight aria-hidden="true" />
-          </Button>
+          </button>
         </form>
 
         <div className="flex items-center gap-1.5">

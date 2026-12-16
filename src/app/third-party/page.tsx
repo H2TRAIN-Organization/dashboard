@@ -7,6 +7,7 @@ import ProtectedRoute from '@/components/ProtectedRoute'
 import RoleGuard from '@/components/RoleGuard'
 import ThirdPartyIntegrations from '@/components/intervals/ThirdPartyIntegrations'
 import { AmbientBackdrop } from '@/components/ui/ambient-backdrop'
+import { LoadingState } from '@/components/ui/loading-state'
 import { useLanguage } from '@/contexts/LanguageContext'
 import { useSession } from '@/contexts/SessionContext'
 import { useKubiosMe } from '@/hooks/useKubiosPersonal'
@@ -66,7 +67,8 @@ function ThirdPartyContent() {
   const [intervalsState, setIntervalsState] = useState<{
     ownerSessionKey: string | null
     connected: boolean
-  }>({ ownerSessionKey: null, connected: false })
+    resolved: boolean
+  }>({ ownerSessionKey: null, connected: false, resolved: false })
   const requestIdRef = useRef(0)
 
   const kubiosConnected =
@@ -96,11 +98,35 @@ function ThirdPartyContent() {
         setIntervalsState({
           ownerSessionKey: sessionKey,
           connected: isRecord(raw) && raw.connected === true,
+          resolved: true,
         })
       } catch (caught) {
         if (isStale()) return
         if (caught instanceof Error && caught.name === 'AbortError') return
-        setIntervalsState({ ownerSessionKey: sessionKey, connected: false })
+        setIntervalsState({
+          ownerSessionKey: sessionKey,
+          connected: false,
+          resolved: true,
+        })
+      } finally {
+        // Fail-closed: si la petición terminó sin publicar estado (p. ej.
+        // error de red), cuenta como resuelta sin conectar para no dejar
+        // el gate de carga colgado. Lo obsoleto (otra sesión/desmontaje)
+        // no publica nada, así el cambio de sesión vuelve a carga.
+        if (!isStale()) {
+          setIntervalsState((prev) =>
+            prev.ownerSessionKey === sessionKey && prev.resolved
+              ? prev
+              : {
+                  ownerSessionKey: sessionKey,
+                  connected:
+                    prev.ownerSessionKey === sessionKey
+                      ? prev.connected
+                      : false,
+                  resolved: true,
+                },
+          )
+        }
       }
     })()
 
@@ -126,12 +152,37 @@ function ThirdPartyContent() {
       })
       const ok = isRecord(raw) && raw.ok === true
       if (ok && sessionKey !== null) {
-        setIntervalsState({ ownerSessionKey: sessionKey, connected: true })
+        setIntervalsState({
+          ownerSessionKey: sessionKey,
+          connected: true,
+          resolved: true,
+        })
       }
       return ok
     } catch {
       return false
     }
+  }
+
+  // Gate de carga: resuelto = la fuente ya asentó un estado (datos o
+  // error fail-closed). Kubios lo expone por fase; Intervals lo marca al
+  // resolverse su petición para esta sesión. Hasta que resuelvan ambos
+  // solo se pinta el estado de carga, sin el flash de «sin conectar» por
+  // defecto ni el modal.
+  const kubiosResolved =
+    kubiosView.phase === 'data' || kubiosView.phase === 'error'
+  const intervalsResolved =
+    sessionKey !== null &&
+    intervalsState.ownerSessionKey === sessionKey &&
+    intervalsState.resolved
+
+  if (!kubiosResolved || !intervalsResolved) {
+    return (
+      <LoadingState
+        label={t.data.loading}
+        className="mx-auto min-h-52 w-full max-w-md"
+      />
+    )
   }
 
   return (

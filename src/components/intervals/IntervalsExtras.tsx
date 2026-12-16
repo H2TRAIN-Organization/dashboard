@@ -7,6 +7,8 @@ import type {
   IntervalsExtras as IntervalsExtrasData,
   IntervalsLabels,
 } from '@/lib/intervals/types'
+import { METRIC_UNITS, metersToKmOrMi } from '@/lib/intervals/units'
+import type { IntervalsUnits } from '@/lib/intervals/units'
 
 /**
  * Etiquetas propias de esta vista. Se intersectan con `Partial<IntervalsLabels>`
@@ -36,6 +38,12 @@ export interface IntervalsExtrasLabels {
 export interface IntervalsExtrasProps {
   extras: IntervalsExtrasData
   labels?: Partial<IntervalsLabels> & IntervalsExtrasLabels
+  /**
+   * Unidades de visualización (T32). Por defecto `METRIC_UNITS`: la API
+   * da las distancias en metros y, sin prop, se mantiene el formato
+   * histórico (≥ 1 km en km con 1 decimal; por debajo, metros enteros).
+   */
+  units?: IntervalsUnits
 }
 
 interface ResolvedExtrasLabels {
@@ -52,21 +60,31 @@ interface ResolvedExtrasLabels {
 }
 
 /**
- * Intervals devuelve las distancias en metros. Distancias de 1 km en adelante
- * se muestran en km (1 decimal); por debajo se muestran en metros enteros.
+ * Intervals devuelve las distancias en metros. En métrico, las distancias
+ * de 1 km en adelante se muestran en km (1 decimal) y por debajo en metros
+ * enteros (formato histórico). En imperial (T32) el umbral pasa a 1 milla
+ * y la unidad grande es `mi`; por debajo de 1 milla se siguen mostrando
+ * metros enteros —`IntervalsUnits` no contempla pies/yardas para tramos
+ * cortos y el equipamiento/rutas reales superan con creces 1 milla—.
+ * El desnivel NO se convierte (sigue en metros): no hay unidad de
+ * elevación en `IntervalsUnits`.
  */
 function formatDistance(
   distance: number | null | undefined,
   locale: string,
+  units: IntervalsUnits = METRIC_UNITS,
 ): string | null {
   if (distance === null || distance === undefined || !Number.isFinite(distance)) {
     return null
   }
-  if (Math.abs(distance) >= 1000) {
-    const km = (distance / 1000).toLocaleString(locale, {
+  const thresholdMeters = units.distance === 'mi' ? 1609.344 : 1000
+  if (Math.abs(distance) >= thresholdMeters) {
+    const converted = metersToKmOrMi(distance, units)
+    if (converted === null) return null
+    const formatted = converted.value.toLocaleString(locale, {
       maximumFractionDigits: 1,
     })
-    return `${km} km`
+    return `${formatted} ${converted.unit}`
   }
   return `${Math.round(distance).toLocaleString(locale)} m`
 }
@@ -109,7 +127,7 @@ function EmptyBlockText({ text }: { text: string }) {
   )
 }
 
-export function IntervalsExtras({ extras, labels }: IntervalsExtrasProps) {
+export function IntervalsExtras({ extras, labels, units = METRIC_UNITS }: IntervalsExtrasProps) {
   const resolved: ResolvedExtrasLabels = {
     locale: labels?.locale ?? 'es-ES',
     recordLabel: labels?.recordLabel ?? 'Récord',
@@ -191,7 +209,7 @@ export function IntervalsExtras({ extras, labels }: IntervalsExtrasProps) {
         ) : (
           <ul className="space-y-2">
             {gear.map((item, index) => {
-              const distance = formatDistance(item.distance, resolved.locale)
+              const distance = formatDistance(item.distance, resolved.locale, units)
               const name = item.name?.trim() || resolved.unnamedGear
               return (
                 <li
@@ -223,7 +241,7 @@ export function IntervalsExtras({ extras, labels }: IntervalsExtrasProps) {
         ) : (
           <ul className="space-y-2">
             {routes.map((route) => {
-              const distance = formatDistance(route.distance, resolved.locale)
+              const distance = formatDistance(route.distance, resolved.locale, units)
               const elevation = formatElevation(route.elevation_gain, resolved.locale)
               return (
                 <li

@@ -25,6 +25,7 @@ import type {
   IntervalsPlannedEvent,
   IntervalsWellnessDay,
 } from '@/lib/intervals/types'
+import { deriveUnitsFromAthlete } from '@/lib/intervals/units'
 
 type IntervalsSection = 'dayByDay' | 'trainings' | 'planning' | 'extras'
 
@@ -187,6 +188,17 @@ function IntervalsContent() {
   const [section, setSection] = useState<IntervalsSection>('dayByDay')
   const [revision, setRevision] = useState(0)
   const requestIdRef = useRef(0)
+  const sectionPanelRef = useRef<HTMLDivElement>(null)
+
+  // Cada píldora abre su sección desde arriba: sin esto, el panel heredaría
+  // el scroll (vertical y horizontal) de la sección anterior.
+  useEffect(() => {
+    const panel = sectionPanelRef.current
+    if (panel === null) return
+    panel.scrollTop = 0
+    panel.scrollLeft = 0
+  }, [section])
+
   const [state, setState] = useState<OverviewState>({
     ownerSessionKey: null,
     status: 'loading',
@@ -319,6 +331,11 @@ function IntervalsContent() {
   }
 
   const data = current.data
+  // T32: la API siempre devuelve métrico; las preferencias del atleta
+  // solo cambian cómo se pinta. Esta página manda: deriva las unidades
+  // una vez y las pasa a todos los componentes (Persona, que también
+  // sabría derivarlas de su `athlete`, recibe estas mismas).
+  const units = deriveUnitsFromAthlete(data.athlete)
 
   return (
     <>
@@ -336,6 +353,7 @@ function IntervalsContent() {
         athlete={data.athlete}
         allFields={allFields}
         labels={t.intervals}
+        units={units}
       />
 
       <div className="mt-12 sm:mt-16 mb-8 flex flex-wrap justify-center gap-3 sm:gap-4" role="tablist" aria-label="Intervals">
@@ -368,18 +386,27 @@ function IntervalsContent() {
         })}
       </div>
 
-      {section === 'dayByDay' && (
-        <IntervalsWellness days={data.wellness} labels={t.intervals} />
-      )}
-      {section === 'trainings' && (
-        <IntervalsActivities activities={data.activities} labels={t.intervals} />
-      )}
-      {section === 'planning' && (
-        <IntervalsPlan events={data.plannedEvents} labels={t.intervals} />
-      )}
-      {section === 'extras' && (
-        <IntervalsExtras extras={data.extras} labels={t.intervals} />
-      )}
+      {/* Panel de alto fijo e igual para todas las secciones: el scroll es
+          interno y solo crece si se arrastra su esquina inferior derecha
+          (resize nativo del navegador, sin handle falso). Fondo transparente
+          y padding mínimo para no duplicar las tarjetas internas. */}
+      <div
+        ref={sectionPanelRef}
+        className="h-[68vh] min-h-[420px] max-h-[900px] w-full max-w-full overflow-x-auto overflow-y-auto rounded-2xl border border-gray-200/50 bg-transparent p-2 shadow-sm [resize:both] sm:rounded-3xl sm:p-3"
+      >
+        {section === 'dayByDay' && (
+          <IntervalsWellness days={data.wellness} labels={t.intervals} units={units} />
+        )}
+        {section === 'trainings' && (
+          <IntervalsActivities activities={data.activities} labels={t.intervals} units={units} />
+        )}
+        {section === 'planning' && (
+          <IntervalsPlan events={data.plannedEvents} labels={t.intervals} />
+        )}
+        {section === 'extras' && (
+          <IntervalsExtras extras={data.extras} labels={t.intervals} units={units} />
+        )}
+      </div>
     </>
   )
 }
