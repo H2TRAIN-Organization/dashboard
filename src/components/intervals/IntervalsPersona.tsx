@@ -95,6 +95,11 @@ export interface IntervalsPersonaLabels {
   weightUnitLb?: string
   /** Sufijo de altura imperial (T32); el métrico sigue siendo 'cm'. */
   heightUnitIn?: string
+  /** Aviso de perfil incompleto; opcionales por retrocompatibilidad. */
+  profileIncompleteTitle?: string
+  profileIncompleteMissingHeight?: string
+  profileIncompleteMissingBirth?: string
+  profileIncompleteMissingBoth?: string
 }
 
 export interface IntervalsPersonaProps {
@@ -176,6 +181,13 @@ const DEFAULT_PERSONA_LABELS: IntervalsPersonaLabels = {
   hrUnit: 'lpm',
   weightUnitLb: 'lb',
   heightUnitIn: 'in',
+  profileIncompleteTitle: 'Perfil incompleto',
+  profileIncompleteMissingHeight:
+    'Completa tu altura en Intervals.icu (Ajustes) para desbloquear los perfiles de potencia.',
+  profileIncompleteMissingBirth:
+    'Completa tu fecha de nacimiento en Intervals.icu (Ajustes) para desbloquear los perfiles de potencia.',
+  profileIncompleteMissingBoth:
+    'Completa tu altura y fecha de nacimiento en Intervals.icu (Ajustes) para desbloquear los perfiles de potencia.',
 }
 
 const ZONE_COLORS = [
@@ -782,6 +794,17 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
       hrUnit: labels?.hrUnit || DEFAULT_PERSONA_LABELS.hrUnit,
       weightUnitLb: labels?.weightUnitLb || DEFAULT_PERSONA_LABELS.weightUnitLb,
       heightUnitIn: labels?.heightUnitIn || DEFAULT_PERSONA_LABELS.heightUnitIn,
+      profileIncompleteTitle:
+        labels?.profileIncompleteTitle || DEFAULT_PERSONA_LABELS.profileIncompleteTitle,
+      profileIncompleteMissingHeight:
+        labels?.profileIncompleteMissingHeight ||
+        DEFAULT_PERSONA_LABELS.profileIncompleteMissingHeight,
+      profileIncompleteMissingBirth:
+        labels?.profileIncompleteMissingBirth ||
+        DEFAULT_PERSONA_LABELS.profileIncompleteMissingBirth,
+      profileIncompleteMissingBoth:
+        labels?.profileIncompleteMissingBoth ||
+        DEFAULT_PERSONA_LABELS.profileIncompleteMissingBoth,
     }),
     [labels],
   )
@@ -895,6 +918,19 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
   const displayWeight = convertWeight(athleteWeight, effectiveUnits)
   const displayHeight = convertHeight(heightCm, effectiveUnits)
   const bio = athlete.bio?.trim() || null
+  const missingHeight = heightCm == null
+  const missingBirth = birth == null
+  const profileIncompleteMessage =
+    missingHeight && missingBirth
+      ? (personaLabels.profileIncompleteMissingBoth ??
+        DEFAULT_PERSONA_LABELS.profileIncompleteMissingBoth)
+      : missingHeight
+        ? (personaLabels.profileIncompleteMissingHeight ??
+          DEFAULT_PERSONA_LABELS.profileIncompleteMissingHeight)
+        : missingBirth
+          ? (personaLabels.profileIncompleteMissingBirth ??
+            DEFAULT_PERSONA_LABELS.profileIncompleteMissingBirth)
+          : null
 
   const kpis: PersonaKpi[] = [
     {
@@ -1002,6 +1038,22 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
             ) : null}
           </div>
         </div>
+
+        {profileIncompleteMessage ? (
+          <div className="mt-5 flex gap-3 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+            <Info
+              className="mt-0.5 h-5 w-5 shrink-0 text-blue-500"
+              aria-hidden="true"
+            />
+            <p>
+              <strong>
+                {personaLabels.profileIncompleteTitle ??
+                  DEFAULT_PERSONA_LABELS.profileIncompleteTitle}
+              </strong>{' '}
+              {profileIncompleteMessage}
+            </p>
+          </div>
+        ) : null}
 
         <dl className="mt-6 grid grid-cols-1 gap-4 border-t border-gray-100 pt-5 sm:grid-cols-3">
           {details.map((detail) => (

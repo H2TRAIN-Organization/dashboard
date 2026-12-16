@@ -38,6 +38,7 @@ export interface IntervalsExtrasLabels {
   gearSessions?: string
   gearUsedDistance?: string
   gearNoUsage?: string
+  gearHours?: string
 }
 
 export interface IntervalsExtrasProps {
@@ -73,6 +74,7 @@ interface ResolvedExtrasLabels {
   gearSessions: string
   gearUsedDistance: string
   gearNoUsage: string
+  gearHours: string
 }
 
 /** Uso real agregado de un equipo a partir de las actividades cargadas. */
@@ -80,6 +82,8 @@ interface GearUsage {
   sessions: number
   distanceMeters: number
   hasDistance: boolean
+  timeSeconds: number
+  hasTime: boolean
 }
 
 function normalizeGearName(name: string | null | undefined): string {
@@ -132,6 +136,8 @@ function aggregateGearUsage(
     sessions: 0,
     distanceMeters: 0,
     hasDistance: false,
+    timeSeconds: 0,
+    hasTime: false,
   }))
   const indexById = new Map<string, number>()
   const indexByName = new Map<string, number>()
@@ -159,6 +165,11 @@ function aggregateGearUsage(
     if (typeof distance === 'number' && Number.isFinite(distance) && distance >= 0) {
       usage[index].distanceMeters += distance
       usage[index].hasDistance = true
+    }
+    const time = activity.moving_time ?? activity.elapsed_time
+    if (typeof time === 'number' && Number.isFinite(time) && time > 0) {
+      usage[index].timeSeconds += time
+      usage[index].hasTime = true
     }
   }
   return usage
@@ -202,6 +213,16 @@ function formatElevation(
     return null
   }
   return `${Math.round(elevationGain).toLocaleString(locale)} m`
+}
+
+/** Duración agregada como "1h 25m" (o "42m" si no llega a 1 h). */
+function formatGearTime(timeSeconds: number): string | null {
+  if (!Number.isFinite(timeSeconds) || timeSeconds <= 0) return null
+  const totalMinutes = Math.max(1, Math.round(timeSeconds / 60))
+  if (totalMinutes < 60) return `${totalMinutes}m`
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes % 60
+  return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`
 }
 
 function BlockSection({
@@ -258,6 +279,7 @@ export function IntervalsExtras({
     gearSessions: labels?.gearSessions ?? 'Sesiones',
     gearUsedDistance: labels?.gearUsedDistance ?? 'Distancia en actividades cargadas',
     gearNoUsage: labels?.gearNoUsage ?? 'Sin uso en las actividades cargadas',
+    gearHours: labels?.gearHours ?? 'Horas',
   }
   const title = labels?.extras ?? 'Extras'
   const description =
@@ -344,6 +366,10 @@ export function IntervalsExtras({
               const usedDistance = usage?.hasDistance
                 ? formatDistance(usage.distanceMeters, resolved.locale, units)
                 : null
+              const usedTime =
+                usage?.hasTime && usage.timeSeconds > 0
+                  ? formatGearTime(usage.timeSeconds)
+                  : null
               return (
                 <li
                   key={item.id ?? `${name}-${index}`}
@@ -367,9 +393,16 @@ export function IntervalsExtras({
                         {resolved.gearSessions}: {usage.sessions}
                       </span>
                       {usage.sessions > 0 ? (
-                        <span>
-                          {resolved.gearUsedDistance}: {usedDistance ?? '—'}
-                        </span>
+                        <>
+                          <span>
+                            {resolved.gearUsedDistance}: {usedDistance ?? '—'}
+                          </span>
+                          {usedTime ? (
+                            <span>
+                              {resolved.gearHours}: {usedTime}
+                            </span>
+                          ) : null}
+                        </>
                       ) : (
                         <span>{resolved.gearNoUsage}</span>
                       )}
