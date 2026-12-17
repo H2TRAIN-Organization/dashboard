@@ -4,6 +4,8 @@ import { useState } from 'react'
 import {
   Activity,
   BatteryCharging,
+  ChevronLeft,
+  ChevronRight,
   Footprints,
   HeartPulse,
   Moon,
@@ -45,7 +47,7 @@ const PAGE_SIZE = 15
 const CHART_RANGE_OPTIONS = [30, 90] as const
 type ChartRange = (typeof CHART_RANGE_OPTIONS)[number]
 const DEFAULT_CHART_RANGE: ChartRange = 90
-const WEEKLY_SUMMARY_WEEKS = 8
+const WEEKLY_PAGE_SIZE = 8
 const DAY_MS = 86_400_000
 const MISSING = '—'
 /** Actividades listadas por día en el tooltip de la PMC (resto: «+N más»). */
@@ -116,6 +118,14 @@ export interface IntervalsWellnessLabels {
   chartRange30?: string
   chartRange90?: string
   weeklySummary?: string
+  /** aria-label de la paginación de semanas del resumen semanal. */
+  weeklyPagination?: string
+  /** Plantilla del indicador de página de semanas; `{from}`, `{to}`, `{total}`, `{page}` y `{pages}`. */
+  weeklyPageInfo?: string
+  /** aria-label/title del botón a las semanas anteriores (más antiguas). */
+  weeklyPreviousPage?: string
+  /** aria-label/title del botón a las semanas siguientes (más recientes). */
+  weeklyNextPage?: string
   daysWithDataSuffix?: string
   /** Leyenda (aria) de las bandas de forma del TSB en la PMC. */
   formZones?: string
@@ -379,7 +389,8 @@ function PmcTooltip({ active, payload, locale, labels, activitiesByDay }: PmcToo
  * (CTL/ATL en el eje izquierdo y TSB = CTL − ATL como área en el eje
  * derecho) con rango 30/90 días (90 por defecto), bandas de forma del
  * TSB y tooltip con las actividades del día si se pasa `activities`,
- * tira semanal de las últimas 8 semanas ISO y tabla diaria paginada
+ * tira semanal paginada por semanas ISO (8 por página; por defecto, la
+ * página más reciente) y tabla diaria paginada
  * (15 días por página, más recientes primero). Los valores ausentes
  * se muestran como "—".
  */
@@ -387,6 +398,8 @@ export default function IntervalsWellness({ days, activities, labels, units = ME
   // Página en base 0, como espera `Pagination` (0 = primera página).
   const [page, setPage] = useState(0)
   const [chartRange, setChartRange] = useState<ChartRange>(DEFAULT_CHART_RANGE)
+  // Página de semanas en base 0; `null` = última página (más reciente).
+  const [weekPage, setWeekPage] = useState<number | null>(null)
 
   const locale = labels?.locale ?? 'es-ES'
 
@@ -421,6 +434,11 @@ export default function IntervalsWellness({ days, activities, labels, units = ME
     chartRange30: labels?.chartRange30 ?? '30 días',
     chartRange90: labels?.chartRange90 ?? '90 días',
     weeklySummary: labels?.weeklySummary ?? 'Resumen semanal',
+    weeklyPagination: labels?.weeklyPagination ?? 'Paginación del resumen semanal',
+    weeklyPageInfo:
+      labels?.weeklyPageInfo ?? 'Semanas {from}–{to} de {total} · Página {page} de {pages}',
+    weeklyPreviousPage: labels?.weeklyPreviousPage ?? 'Semanas anteriores',
+    weeklyNextPage: labels?.weeklyNextPage ?? 'Semanas siguientes',
     daysWithDataSuffix: labels?.daysWithDataSuffix ?? 'días con datos',
     formZones: labels?.formZones ?? 'Zonas de forma',
     tsbZoneTransition: labels?.tsbZoneTransition ?? 'Transición',
@@ -490,8 +508,9 @@ export default function IntervalsWellness({ days, activities, labels, units = ME
     return byDay
   })()
 
-  // Tira semanal: últimas 8 semanas ISO (lunes–domingo) con datos, en
-  // orden cronológico. CTL/ATL son el último valor disponible de la
+  // Tira semanal: todas las semanas ISO (lunes–domingo) con datos, en
+  // orden cronológico ascendente; se muestran paginadas de 8 en 8.
+  // CTL/ATL son el último valor disponible de la
   // semana (`sortedDesc` va de más reciente a más antiguo: gana el
   // primero no nulo); rampRate es la media de la semana.
   const weekAccumulators = new Map<
@@ -520,10 +539,8 @@ export default function IntervalsWellness({ days, activities, labels, units = ME
       week.rampCount += 1
     }
   }
-  const weeklySummaries: WeekSummary[] = [...weekAccumulators.entries()]
-    .sort(([a], [b]) => b.localeCompare(a))
-    .slice(0, WEEKLY_SUMMARY_WEEKS)
-    .reverse()
+  const allWeeklySummaries: WeekSummary[] = [...weekAccumulators.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
     .map(([mondayId, week]) => ({
       mondayId,
       startId: mondayId,
@@ -533,6 +550,27 @@ export default function IntervalsWellness({ days, activities, labels, units = ME
       rampRateMean: week.rampCount > 0 ? week.rampSum / week.rampCount : null,
       daysWithData: week.daysWithData,
     }))
+  const totalWeekPages = Math.max(1, Math.ceil(allWeeklySummaries.length / WEEKLY_PAGE_SIZE))
+  // Las páginas se cuentan desde la más reciente: la página 0 (por defecto,
+  // `weekPage === null`) muestra siempre las últimas 8 semanas, igual que la
+  // vista anterior; las páginas siguientes van hacia atrás en el tiempo.
+  const effectiveWeekPage =
+    weekPage === null
+      ? 0
+      : Math.min(Math.max(weekPage, 0), totalWeekPages - 1)
+  const weeklyPageEnd = Math.max(
+    0,
+    allWeeklySummaries.length - effectiveWeekPage * WEEKLY_PAGE_SIZE,
+  )
+  const weeklyPageStart = Math.max(0, weeklyPageEnd - WEEKLY_PAGE_SIZE)
+  const pagedWeeklySummaries = allWeeklySummaries.slice(weeklyPageStart, weeklyPageEnd)
+  const latestWeekMondayId = allWeeklySummaries[allWeeklySummaries.length - 1]?.mondayId
+  const weeklyPageInfoText = t.weeklyPageInfo
+    .replace('{from}', String(weeklyPageStart + 1))
+    .replace('{to}', String(weeklyPageEnd))
+    .replace('{total}', String(allWeeklySummaries.length))
+    .replace('{page}', String(effectiveWeekPage + 1))
+    .replace('{pages}', String(totalWeekPages))
 
   const totalPages = Math.max(1, Math.ceil(sortedDesc.length / PAGE_SIZE))
   const currentPage = Math.min(Math.max(page, 0), totalPages - 1)
@@ -838,15 +876,47 @@ export default function IntervalsWellness({ days, activities, labels, units = ME
         )}
       </ChartCard>
 
-      {weeklySummaries.length > 0 && (
+      {allWeeklySummaries.length > 0 && (
         <section
           aria-label={t.weeklySummary}
           className="rounded-2xl border border-gray-200/50 bg-white/90 p-4 shadow-lg backdrop-blur-xl sm:rounded-3xl"
         >
-          <h4 className="mb-3 text-sm font-semibold text-slate-800">{t.weeklySummary}</h4>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <h4 className="text-sm font-semibold text-slate-800">{t.weeklySummary}</h4>
+            {totalWeekPages > 1 && (
+              <nav
+                aria-label={t.weeklyPagination}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <button
+                  type="button"
+                  aria-label={t.weeklyPreviousPage}
+                  title={t.weeklyPreviousPage}
+                  disabled={effectiveWeekPage >= totalWeekPages - 1}
+                  onClick={() => setWeekPage(Math.min(totalWeekPages - 1, effectiveWeekPage + 1))}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronLeft aria-hidden="true" className="h-4 w-4" />
+                </button>
+                <span aria-live="polite" className="text-xs text-slate-600 tabular-nums">
+                  {weeklyPageInfoText}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t.weeklyNextPage}
+                  title={t.weeklyNextPage}
+                  disabled={effectiveWeekPage === 0}
+                  onClick={() => setWeekPage(Math.max(0, effectiveWeekPage - 1))}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 bg-white text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700 focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <ChevronRight aria-hidden="true" className="h-4 w-4" />
+                </button>
+              </nav>
+            )}
+          </div>
           <div className="flex gap-3 overflow-x-auto pb-1">
-            {weeklySummaries.map((week, index) => {
-              const isLatestWeek = index === weeklySummaries.length - 1
+            {pagedWeeklySummaries.map((week) => {
+              const isLatestWeek = week.mondayId === latestWeekMondayId
               return (
                 <article
                   key={week.mondayId}

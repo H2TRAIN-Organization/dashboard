@@ -233,6 +233,10 @@ export const IDEAS_LABELS_EN = {
     tooltipMoreActivities: '+{count} more',
     activityLoad: 'Load',
     untitledActivity: 'Untitled',
+    weeklyPagination: 'Weekly summary pagination',
+    weeklyPageInfo: 'Weeks {from}–{to} of {total} · Page {page} of {pages}',
+    weeklyPreviousPage: 'Previous weeks',
+    weeklyNextPage: 'Next weeks',
   } satisfies Partial<IntervalsWellnessLabels>,
 
   planExtras: {
