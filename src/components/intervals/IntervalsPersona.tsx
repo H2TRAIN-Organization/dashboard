@@ -574,6 +574,57 @@ function buildSportMetrics(
   return metrics
 }
 
+export interface NormalizedSportZone {
+  min: number | null
+  max: number | null
+}
+
+/**
+ * Normaliza las zonas de un deporte a `{ min, max }`.
+ *
+ * La API real de Intervals devuelve arrays de números con el límite
+ * superior de cada zona (p. ej. potencia en % de FTP:
+ * `[55, 75, 90, 105, 120, 150, 999]`; FC en bpm: `[127, 160, 178]`), mientras
+ * que el mock usa objetos `{ min, max }`. Si hay números, la zona i tiene
+ * `min = bounds[i - 1]` (0 para la primera) y `max = bounds[i]`; si
+ * `openEndedThreshold` viene dado (potencia: 900) y el último límite lo
+ * alcanza o supera (999 = «sin límite» de la API), esa última zona queda
+ * abierta (`max: null`) y se pinta como `min+`. Los objetos se conservan
+ * tal cual. `fromNumericBounds` indica qué formato llegó para que el
+ * llamante elija la unidad (p. ej. % de FTP frente a W en potencia).
+ */
+export function normalizeSportZones(
+  zones: ReadonlyArray<IntervalsZone | number> | null | undefined,
+  options?: { openEndedThreshold?: number },
+): { zones: NormalizedSportZone[]; fromNumericBounds: boolean } | null {
+  if (!zones || zones.length === 0) return null
+  const bounds = zones.filter(
+    (zone): zone is number => typeof zone === 'number' && Number.isFinite(zone),
+  )
+  if (bounds.length > 0) {
+    const threshold = options?.openEndedThreshold
+    return {
+      fromNumericBounds: true,
+      zones: bounds.map((bound, index) => {
+        const isLast = index === bounds.length - 1
+        return {
+          min: index === 0 ? 0 : bounds[index - 1],
+          max:
+            isLast && threshold != null && bound >= threshold ? null : bound,
+        }
+      }),
+    }
+  }
+  return {
+    fromNumericBounds: false,
+    zones: zones.map((zone) => {
+      if (typeof zone === 'number') return { min: null, max: null }
+      const objectZone = zone as IntervalsZone | null
+      return { min: objectZone?.min ?? null, max: objectZone?.max ?? null }
+    }),
+  }
+}
+
 function zoneRangeLabel(
   zone: IntervalsZone,
   formatValue: (value: number) => string,
@@ -587,52 +638,70 @@ function zoneRangeLabel(
 }
 
 /**
- * Barra de zonas proporcional al ancho de cada zona (min–max) sobre el rango
- * completo, con leyenda de nombres y rangos debajo.
+ * Rango de zonas numéricas de la API con la unidad una sola vez al final
+ * (`0–55 %`, `150 %+`, `0–127 bpm`): los límites ya vienen en esa unidad
+ * (% de FTP en potencia, bpm/lpm en FC), a diferencia de los objetos del
+ * mock, que conservan `zoneRangeLabel` (unidad en ambos límites).
+ */
+export function formatUnitRangeLabel(
+  zone: NormalizedSportZone,
+  locale: string | undefined,
+  unit: string,
+): string {
+  if (zone.min != null && zone.max != null) {
+    return `${formatNumber(zone.min, 1, locale)}–${formatNumber(zone.max, 1, locale)} ${unit}`
+  }
+  if (zone.min != null) return `${formatNumber(zone.min, 1, locale)} ${unit}+`
+  if (zone.max != null) return `≤ ${formatNumber(zone.max, 1, locale)} ${unit}`
+  return ''
+}
+
+/**
+ * Barra de zonas con un segmento de igual ancho por zona (flex),
+ * coloreado con la misma paleta que los puntos de la leyenda, y leyenda
+ * de nombres y rangos debajo. Las zonas se normalizan con
+ * `normalizeSportZones` (objetos `{min,max}` o límites superiores
+ * numéricos de la API); `formatNumericRange` elige el rango para estos
+ * últimos (p. ej. % de FTP en potencia, FC en bpm/lpm) y, si se omite, se
+ * usa `formatValue` vía `zoneRangeLabel` (p. ej. ritmo con `formatPace`).
  */
 function ZoneBar({
   title,
   zones,
   names,
   formatValue,
+  formatNumericRange,
+  numericOpenEndedThreshold,
   zoneFallbackPrefix,
   zonesCountSuffix,
 }: {
   title: string
-  zones: IntervalsZone[] | null | undefined
+  zones: ReadonlyArray<IntervalsZone | number> | null | undefined
   names?: string[] | null
   formatValue: (value: number) => string
+  formatNumericRange?: (zone: NormalizedSportZone) => string
+  numericOpenEndedThreshold?: number
   zoneFallbackPrefix: string
   zonesCountSuffix: string
 }) {
-  if (!zones || zones.length === 0) return null
+  const normalized = normalizeSportZones(zones, {
+    openEndedThreshold: numericOpenEndedThreshold,
+  })
+  if (!normalized || normalized.zones.length === 0) return null
 
-  const mins = zones
-    .map((zone) => zone.min)
-    .filter((value): value is number => value != null && Number.isFinite(value))
-  const maxs = zones
-    .map((zone) => zone.max)
-    .filter((value): value is number => value != null && Number.isFinite(value))
-  const overallMin = mins.length > 0 ? Math.min(...mins) : 0
-  const overallMax = maxs.length > 0 ? Math.max(...maxs) : overallMin + zones.length
-  const span = overallMax - overallMin
-
-  const segments = zones.map((zone, index) => {
-    const min = zone.min ?? overallMin
-    const max = zone.max ?? overallMax
-    const equalLeft = (index / zones.length) * 100
-    const equalWidth = 100 / zones.length
-    const left =
-      span > 0 ? ((min - overallMin) / span) * 100 : equalLeft
-    const width = span > 0 ? ((max - min) / span) * 100 : equalWidth
-    const name = names?.[index] ?? `${zoneFallbackPrefix} ${index + 1}`
-    const range = zoneRangeLabel(zone, formatValue)
+  const segments = normalized.zones.map((zone, index) => {
+    const rawName = names?.[index]
+    const name =
+      rawName && rawName.trim()
+        ? rawName
+        : `${zoneFallbackPrefix} ${index + 1}`
     return {
       key: `${name}-${index}`,
       name,
-      range,
-      left,
-      width: width > 0 ? width : equalWidth,
+      range:
+        normalized.fromNumericBounds && formatNumericRange
+          ? formatNumericRange(zone)
+          : zoneRangeLabel(zone, formatValue),
       color: ZONE_COLORS[index % ZONE_COLORS.length],
     }
   })
@@ -644,7 +713,7 @@ function ZoneBar({
           {title}
         </h4>
         <span className="text-xs text-gray-400">
-          {zones.length} {zonesCountSuffix}
+          {normalized.zones.length} {zonesCountSuffix}
         </span>
       </div>
       <div
@@ -654,14 +723,13 @@ function ZoneBar({
             segment.range ? `${segment.name}: ${segment.range}` : segment.name,
           )
           .join('; ')}
-        className="relative mt-2 h-3 overflow-hidden rounded-full bg-gray-100"
+        className="mt-2 flex h-3 overflow-hidden rounded-full"
       >
         {segments.map((segment) => (
           <span
             key={segment.key}
             title={segment.range ? `${segment.name}: ${segment.range}` : segment.name}
-            className={`absolute top-0 h-full ${segment.color}`}
-            style={{ left: `${segment.left}%`, width: `${segment.width}%` }}
+            className={`h-full flex-1 ${segment.color}`}
           />
         ))}
       </div>
@@ -1442,6 +1510,10 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
                         formatValue={(value) =>
                           `${formatNumber(value, 1, personaLabels.locale)} W`
                         }
+                        formatNumericRange={(zone) =>
+                          formatUnitRangeLabel(zone, personaLabels.locale, '%')
+                        }
+                        numericOpenEndedThreshold={900}
                         zoneFallbackPrefix={personaLabels.zoneFallbackPrefix}
                         zonesCountSuffix={personaLabels.zonesCountSuffix}
                       />
@@ -1453,6 +1525,13 @@ export function IntervalsPersona({ athlete, allFields, labels, units }: Interval
                           `${formatNumber(value, 1, personaLabels.locale)} ${
                             personaLabels.hrUnit ?? DEFAULT_PERSONA_LABELS.hrUnit
                           }`
+                        }
+                        formatNumericRange={(zone) =>
+                          formatUnitRangeLabel(
+                            zone,
+                            personaLabels.locale,
+                            personaLabels.hrUnit ?? DEFAULT_PERSONA_LABELS.hrUnit ?? 'bpm',
+                          )
                         }
                         zoneFallbackPrefix={personaLabels.zoneFallbackPrefix}
                         zonesCountSuffix={personaLabels.zonesCountSuffix}
